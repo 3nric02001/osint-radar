@@ -39,8 +39,18 @@ class Settings:
     github_token: str = os.getenv("GITHUB_TOKEN", "")
     urlscan_api_key: str = os.getenv("URLSCAN_API_KEY", "")
     otx_api_key: str = os.getenv("OTX_API_KEY", "")
+    intelx_api_key: str = os.getenv("INTELX_API_KEY", "")
+    intelx_api_url: str = os.getenv("INTELX_API_URL", "https://free.intelx.io")
     # Kostenpflichtig – nur falls vorhanden
     hibp_api_key: str = os.getenv("HIBP_API_KEY", "")
+
+    # Darkweb: Tor-SOCKS-Proxy für Direktsuche (z. B. socks5h://tor:9050). Leer = kein Tor-Zugriff.
+    tor_proxy: str = os.getenv("TOR_PROXY", "")
+    tor_timeout: float = float(os.getenv("TOR_TIMEOUT", "60"))
+    # Zusätzliche Onion-Suchmaschinen: "Name=http://<adresse>.onion/search?q={q},Name2=..."
+    tor_search_engines: str = os.getenv("TOR_SEARCH_ENGINES", "")
+    # Gemeldete Ransomware-Leak-Posts über Tor auf Erreichbarkeit prüfen (Inhalt wird verworfen)
+    tor_check_leaksites: bool = _bool("TOR_CHECK_LEAKSITES", False)
 
     # Datenschutz: Klarnamen von Personen speichern? Standard: nein (Pseudonyme + Rollen).
     store_person_names: bool = _bool("STORE_PERSON_NAMES", False)

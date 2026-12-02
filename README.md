@@ -55,6 +55,13 @@ uvicorn app.main:app --host 127.0.0.1 --port 8000
 | | xposedornot | Firmen-E-Mails in bekannten Leaks | – |
 | | github | Domain in öffentlichem Code (Configs, Credentials) | gratis Token |
 | | hibp_accounts | Leak-Prüfung je Adresse (ausführlicher) | kostenpflichtig |
+| Darkweb | infostealer | Hudson Rock: Mitarbeitenden-/Kundengeräte mit Infostealer-Infektion, betroffene Login-Seiten | – |
+| | infostealer_email | Hudson Rock je gefundener Firmenadresse (nur Anzahl + Datum) | – |
+| | leakcheck | LeakCheck Public API: Leak-Quellen und Datenarten je Adresse | – |
+| | ransomware_live | Ransomware-Leak-Sites (>300 Gruppen) – eigene Listung oder Erwähnung bei Dritten | – |
+| | ahmia | Ahmia-Index der Tor-Hidden-Services (über das Clearnet) | – |
+| | tor_search *(Tor)* | Direktsuche über Tor: Ahmia-Onion + eigene Onion-Suchmaschinen | Tor-Proxy |
+| | intelx | Intelligence X: Darknet-, Paste- und Leak-Archive (nur Metadaten) | gratis Key |
 
 „Aktiv" bedeutet, dass das Modul Systeme des Ziels direkt anspricht, also normale Web- oder
 TLS-Anfragen wie bei einem Browserbesuch stellt. Alle anderen Module fragen nur Dritte ab.
@@ -81,6 +88,59 @@ dokumentieren (meist Art. 6 Abs. 1 lit. f DSGVO).
 
 **Lizenzhinweis:** Shodan InternetDB ist laut Shodan nur für nicht-kommerzielle Nutzung frei. Für
 den Firmeneinsatz die Lizenz klären oder das Modul deaktivieren.
+
+## Darkweb & Tor
+
+Die Module in `app/modules/darkweb.py` beantworten drei Fragen: Sind Geräte oder Zugangsdaten unserer
+Leute in **Infostealer-Logs** aufgetaucht, die in Untergrund-Märkten gehandelt werden? Steht die
+Organisation (oder ein Partner, der uns erwähnt) auf einer **Ransomware-Leak-Site**? Wird die Domain
+oder der Firmenname auf **Onion-Seiten** genannt, etwa in Angeboten für Zugänge oder Daten?
+
+Bevorzugt werden Dienste, die Foren, Märkte und Leak-Sites bereits beobachten (Hudson Rock,
+ransomware.live, Ahmia, Intelligence X). Das ist ergiebiger als eigenes Crawling, und das Tool muss
+sich nirgends anmelden oder mit Kriminellen interagieren.
+
+**Direkt über Tor** (optional):
+
+```bash
+docker compose --profile tor up -d --build   # startet zusätzlich den Container osint-tor
+# in .env:
+TOR_PROXY=socks5h://tor:9050                 # socks5h = auch DNS läuft über Tor
+TOR_SEARCH_ENGINES=Name=http://<adresse>.onion/search?q={q}   # optional, weitere Onion-Suchen
+TOR_CHECK_LEAKSITES=true                     # optional, siehe unten
+```
+
+- `tor_search` fragt Onion-Suchmaschinen direkt im Tor-Netz ab. Eingebaut ist die offizielle
+  Onion-Adresse von Ahmia, weitere Suchmaschinen lassen sich über `TOR_SEARCH_ENGINES` ergänzen.
+  Onion-Adressen wechseln oft, und es gibt viele gefälschte Klone, deshalb die Adresse vorher selbst
+  verifizieren. Abgerufen werden **nur die Ergebnisseiten** der Suchmaschinen, keine Treffer-Seiten.
+- Mit `TOR_CHECK_LEAKSITES=true` prüft `ransomware_live` über Tor, ob ein gemeldeter Leak-Post
+  noch erreichbar ist. Gespeichert wird nur „online/offline", der Seiteninhalt wird verworfen.
+- Über Tor wird ein neutraler Browser-User-Agent gesendet, nicht der `USER_AGENT` mit Firmenkontakt.
+- Der Tor-Container ist ein reiner Client (kein Relay, kein Exit, kein Port nach außen).
+
+**Was bewusst nicht passiert:** Es werden keine Passwörter, Cookies, Dumps, Datei-Samples oder
+Stealer-Logs heruntergeladen oder gespeichert, und es gibt kein Login in Foren oder Märkten und keine
+Käufe. Aus den API-Antworten werden Rechnernamen, IPs und Passwortlisten verworfen, bei URLs aus
+Stealer-Logs bleibt nur Schema + Host. Gespeichert werden Anzahl, Datum, Quelle, Art der Daten,
+Onion-URL und Titel. In Findings erscheinen E-Mail-Adressen ohne `STORE_PERSON_NAMES` maskiert
+(`m***@firma.de`). Treffer manuell nur isoliert sichten (Tor Browser in einer VM, nicht vom
+Arbeitsplatz).
+
+**Nutzungsbedingungen der Quellen** (vor dem Firmeneinsatz prüfen):
+
+| Quelle | Bedingungen |
+|---|---|
+| Hudson Rock Cavalier (Free OSINT Tools) | Kostenlose API, Rate-Limit; Nutzung laut Hudson-Rock-AGB. Für Monitoring im großen Stil kommerzielles Produkt. |
+| ransomware.live | API v2 frei mit Fair-Use; für kommerzielle oder intensive Nutzung PRO-API (Key). Daten stammen von den Leak-Sites selbst. |
+| Ahmia | Freie Suchmaschine (Tor-Projekt-nah), filtert Missbrauchsinhalte. Keine Massenabfragen. |
+| LeakCheck Public API | Frei ohne Key, Rate-Limit; liefert nur Quellenname, Datum, Feldnamen. Kommerziell: kostenpflichtige API. |
+| Intelligence X | Free-Tier mit Registrierung; begrenzte Buckets und Abfragen, AGB von IntelX beachten. |
+| Tor-Netz | Legal nutzbar. Abfragen bleiben bei Suchmaschinen; vor Einsatz mit Rechtsabteilung/DSB abstimmen. |
+
+Wie bei den anderen Leak-Modulen gilt: nur die eigene Organisation bzw. mit Auftrag abfragen.
+Ein Treffer bei Infostealern oder auf einer Leak-Site ist ein möglicher Sicherheitsvorfall, also
+Incident-Response-Prozess anstoßen und Meldepflichten (Art. 33 DSGVO, NIS2) prüfen.
 
 ## Architektur
 

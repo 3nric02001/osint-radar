@@ -24,3 +24,12 @@ services:
       SEARXNG_BASE_URL: http://searxng:8080/
     # kein Port nach außen nötig – nur die App spricht mit SearXNG
     restart: unless-stopped
+
+  # Optional: Tor-SOCKS-Proxy für die Darkweb-Direktsuche (Modul tor_search).
+  # Start: docker compose --profile tor up -d  und in .env TOR_PROXY=socks5h://tor:9050 setzen.
+  tor:
+    build: ./tor
+    container_name: osint-tor
+    profiles: ["tor"]
+    # kein Port nach außen – nur die App nutzt den Proxy im Compose-Netz
+    restart: unless-stopped

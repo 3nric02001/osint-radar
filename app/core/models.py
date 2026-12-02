@@ -26,6 +26,7 @@ ENTITY_TYPES = {
     "breach": "Datenleck",
     "repository": "Code-Repository",
     "document": "Dokument",
+    "darkweb_mention": "Darkweb-Fund",
 }
 
 

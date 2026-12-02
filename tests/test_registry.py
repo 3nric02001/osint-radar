@@ -8,6 +8,7 @@ EXPECTED = {
     "org_web", "people", "social", "email_mentions", "email_pattern",
     "hibp_domain", "xposedornot", "github", "hibp_accounts",
 }
+EXPECTED |= {"infostealer", "infostealer_email", "leakcheck", "ransomware_live", "ahmia", "tor_search", "intelx"}
 
 
 def test_discover_finds_all_modules():
