@@ -88,6 +88,7 @@ function showNew() {
   stopPolling();
   state.scanId = null;
   location.hash = "";
+  $("#view-schedules").classList.add("hidden");
   $("#view-new").classList.remove("hidden");
   $("#view-scan").classList.add("hidden");
   refreshList();
@@ -97,6 +98,7 @@ async function startScan(e) {
   e.preventDefault();
   const f = new FormData(e.target);
   $("#form-error").textContent = "";
+  if (f.get("recurring") === "on") return createSchedule(f);   // schedules.js
   try {
     const res = await api("/api/scans", { method: "POST", body: JSON.stringify({
       target: f.get("target"), org: f.get("org"), purpose: f.get("purpose"),
@@ -114,6 +116,7 @@ async function openScan(id) {
   location.hash = id;
   $("#log").innerHTML = "";
   $("#view-new").classList.add("hidden");
+  $("#view-schedules").classList.add("hidden");
   $("#view-scan").classList.remove("hidden");
   if (state.cy) { state.cy.destroy(); state.cy = null; }
   $("#g-detail").classList.add("hidden");
@@ -158,6 +161,7 @@ function switchTab(tab) {
 async function loadTab(tab) {
   if (tab === "findings") { state.findings = await api(`/api/scans/${state.scanId}/findings`); renderFindings(); }
   if (tab === "assets" || tab === "people") { state.entities = await api(`/api/scans/${state.scanId}/entities`); tab === "assets" ? renderAssets() : renderPeople(); }
+  if (tab === "changes") loadDiff();   // schedules.js
   if (tab === "graph") loadGraph(!state.graphLoaded || ["running", "queued"].includes(state.scan?.status));
 }
 
