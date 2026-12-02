@@ -133,7 +133,12 @@ class PeopleExposure(Module):
                         f"Davon {hv} in typischen Zielgruppen für CEO-Fraud/Spear-Phishing "
                         f"(Geschäftsführung, Finanzen, IT, Assistenz, HR). Verteilung: "
                         + ", ".join(f"{r}: {n}" for r, n in roles.most_common()),
-                        entity=ent, category="Social Engineering")
+                        entity=ent, category="Social Engineering", kind="people_exposed",
+                        evidence={"Personen gesamt": len(persons), "Davon Hochrisiko-Rollen": hv,
+                                  "Rollenkategorien": dict(roles.most_common()),
+                                  "Fundquellen": dict(Counter(p["data"].get("platform") for p in persons).most_common()),
+                                  "Datenschutz": "Namen pseudonymisiert – Details im Reiter „Personen & Social“."
+                                  if not ctx.settings.store_person_names else None})
 
 
 class SocialAccounts(Module):
@@ -168,7 +173,10 @@ class SocialAccounts(Module):
             if platform in ("Instagram", "Facebook", "X/Twitter") and len(accounts) > 2:
                 ctx.finding("low", f"Mehrere {platform}-Konten mit Firmennamen",
                             "Prüfen, ob alle offiziell sind – Fake-Profile werden für Phishing/Betrug genutzt: "
-                            + ", ".join(list(accounts)[:5]), entity=ent, category="Social Engineering")
+                            + ", ".join(list(accounts)[:5]), entity=ent, category="Social Engineering",
+                            kind="social_duplicates",
+                            evidence={"Plattform": platform,
+                                      "Konten": [{"URL": a, "Titel": t} for a, t in list(accounts.items())[:10]]})
 
 
 class EmailMentions(Module):

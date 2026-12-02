@@ -48,6 +48,24 @@ SEC_HEADERS = {
     "content-security-policy": ("info", "Content-Security-Policy fehlt"),
     "x-content-type-options": ("info", "X-Content-Type-Options fehlt"),
 }
+# Empfehlung + Referenz je fehlendem Header (Detailansicht)
+SEC_HEADER_FIX = {
+    "strict-transport-security": (
+        "Header „Strict-Transport-Security: max-age=31536000; includeSubDomains“ setzen, sobald alle "
+        "Subdomains HTTPS sprechen.",
+        "https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Strict-Transport-Security"),
+    "content-security-policy": (
+        "Content-Security-Policy schrittweise einführen, zunächst als Content-Security-Policy-Report-Only, und "
+        "erlaubte Quellen für Skripte, Styles und Frames festlegen.",
+        "https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Content-Security-Policy"),
+    "x-content-type-options": (
+        "Header „X-Content-Type-Options: nosniff“ setzen.",
+        "https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/X-Content-Type-Options"),
+}
+# Header, die als Evidenz in die Detailansicht übernommen werden
+EVIDENCE_HEADERS = ("server", "x-powered-by", "x-aspnet-version", "x-generator", "via", "location",
+                    "strict-transport-security", "content-security-policy", "x-content-type-options",
+                    "x-frame-options", "referrer-policy", "permissions-policy")
 
 
 async def _host_resolves(host: str) -> bool:
@@ -88,6 +106,8 @@ class WebFingerprint(Module):
         ctx.update(ent, {"http": info})
 
         low_body = body.lower()
+        ev_http = {"URL": str(resp.url), "HTTP-Status": resp.status_code, "Seitentitel": title,
+                   "Antwort-Header": {h: resp.headers[h][:300] for h in EVIDENCE_HEADERS if h in resp.headers}}
         for name, where, pat in TECH_SIGS:
             if re.search(pat, head_txt if where == "header" else low_body, re.I):
                 ctx.emit("technology", name, {"kind": "Web"}, rel="uses")
@@ -97,27 +117,37 @@ class WebFingerprint(Module):
         hay = f"{head_txt}\n{title.lower()}\n{resp.url}".lower()
         body_hits = re.search(r"/owa/auth|/remote/login|fgt_lang|dana-na|/vpn/index\.html|/rdweb/", low_body[:50_000])
         for name, pat in PANEL_SIGS:
-            if re.search(pat, hay) or (body_hits and re.search(pat, body_hits.group(0))):
+            hit = re.search(pat, hay) or (body_hits and re.search(pat, body_hits.group(0)))
+            if hit:
                 ctx.emit("technology", name, {"kind": "Zugangsportal"}, rel="exposes")
                 ctx.finding("medium", f"Exponiertes Portal: {name} ({ent.value})",
                             "Beliebtes Angriffsziel (Credential Stuffing, Exploits). MFA, Patchstand und "
-                            "Notwendigkeit der Internet-Erreichbarkeit prüfen.", category="Exposure")
+                            "Notwendigkeit der Internet-Erreichbarkeit prüfen.", category="Exposure",
+                            kind="exposed_portal",
+                            evidence={**ev_http, "Erkanntes Produkt": name, "Treffer der Signatur": hit.group(0)[:120]})
                 break
 
         if resp.headers.get("server") and re.search(r"\d", resp.headers["server"]):
-            ctx.finding("low", f"Server-Version sichtbar ({ent.value})", resp.headers["server"], category="Web")
+            ctx.finding("low", f"Server-Version sichtbar ({ent.value})", resp.headers["server"], category="Web",
+                        kind="server_banner", evidence={**ev_http, "Header": f"Server: {resp.headers['server']}"})
         if resp.headers.get("x-powered-by"):
-            ctx.finding("low", f"X-Powered-By sichtbar ({ent.value})", resp.headers["x-powered-by"], category="Web")
+            ctx.finding("low", f"X-Powered-By sichtbar ({ent.value})", resp.headers["x-powered-by"], category="Web",
+                        kind="powered_by", evidence={**ev_http, "Header": f"X-Powered-By: {resp.headers['x-powered-by']}"})
         if "<title>index of /" in low_body:
-            ctx.finding("medium", f"Verzeichnislisting aktiv ({ent.value})", str(resp.url), category="Web")
+            ctx.finding("medium", f"Verzeichnislisting aktiv ({ent.value})", str(resp.url), category="Web",
+                        kind="dir_listing", evidence=ev_http)
         if str(resp.url).startswith("https") and resp.status_code < 400:
             main_site = ent.value in (ctx.root, f"www.{ctx.root}")
             for h, (sev, txt) in SEC_HEADERS.items():
                 if h not in resp.headers and (main_site or sev != "info"):
-                    ctx.finding(sev, f"{txt} ({ent.value})", "", category="Web-Header")
+                    fix, ref = SEC_HEADER_FIX[h]
+                    ctx.finding(sev, f"{txt} ({ent.value})", "", category="Web-Header", kind="missing_header",
+                                evidence={**ev_http, "Fehlender Header": h}, recommendation=fix,
+                                references=[{"title": f"MDN – {h}", "url": ref}])
         if str(resp.url).startswith("http://"):
             ctx.finding("medium", f"Keine HTTPS-Weiterleitung ({ent.value})",
-                        "Seite wird unverschlüsselt ausgeliefert.", category="TLS")
+                        "Seite wird unverschlüsselt ausgeliefert.", category="TLS", kind="no_https_redirect",
+                        evidence=ev_http)
 
         if ent.type == "domain":
             await self._well_known(ent, ctx, str(resp.url).split("/")[0] + "//" + ent.value)
@@ -126,12 +156,15 @@ class WebFingerprint(Module):
         try:
             r = await ctx.http.get(f"{base}/.well-known/security.txt", timeout=10, retries=0)
             ok = r.status_code == 200 and "contact:" in r.text.lower()
-        except Exception:
-            ok = False
+            result = f"HTTP {r.status_code}" + ("" if ok or r.status_code != 200 else ", ohne Contact-Feld")
+        except Exception as e:
+            ok, result = False, f"nicht abrufbar ({type(e).__name__})"
         ctx.update(ent, {"security_txt": ok})
         if not ok:
             ctx.finding("info", "Keine security.txt",
-                        "RFC 9116: erleichtert Meldern von Schwachstellen die Kontaktaufnahme.", category="Web")
+                        "RFC 9116: erleichtert Meldern von Schwachstellen die Kontaktaufnahme.", category="Web",
+                        kind="no_security_txt",
+                        evidence={"Abgefragt": f"{base}/.well-known/security.txt", "Ergebnis": result})
         try:
             r = await ctx.http.get(f"{base}/robots.txt", timeout=10, retries=0)
             if r.status_code == 200:
@@ -196,12 +229,19 @@ class TlsCert(Module):
 
         names = [s.lower().lstrip("*.") for s in sans] or [str(info["subject"]).lower()]
         matches = any(ent.value == n or ent.value.endswith("." + n) for n in names)
+        ev = {"Verbindung": f"{ent.value}:443 ({proto})", "Subject": info["subject"], "Aussteller": info["issuer"],
+              "Gültig bis": info["not_after"], "Verbleibende Tage": days, "Seriennummer": f"{cert.serial_number:x}",
+              "SANs": sans[:30]}
         if days < 0:
-            ctx.finding("high", f"Zertifikat abgelaufen ({ent.value})", f"seit {-days} Tagen", category="TLS")
+            ctx.finding("high", f"Zertifikat abgelaufen ({ent.value})", f"seit {-days} Tagen", category="TLS",
+                        kind="cert_expired", evidence=ev)
         elif days < 21:
-            ctx.finding("medium", f"Zertifikat läuft in {days} Tagen ab ({ent.value})", "", category="TLS")
+            ctx.finding("medium", f"Zertifikat läuft in {days} Tagen ab ({ent.value})", "", category="TLS",
+                        kind="cert_expiring", evidence=ev)
         if cert.issuer == cert.subject:
-            ctx.finding("medium", f"Selbstsigniertes Zertifikat ({ent.value})", info["issuer"], category="TLS")
+            ctx.finding("medium", f"Selbstsigniertes Zertifikat ({ent.value})", info["issuer"], category="TLS",
+                        kind="cert_selfsigned", evidence=ev)
         elif not matches:
             ctx.finding("low", f"Zertifikat passt nicht zum Hostnamen ({ent.value})",
-                        f"Ausgestellt für: {', '.join(sans[:5]) or info['subject']}", category="TLS")
+                        f"Ausgestellt für: {', '.join(sans[:5]) or info['subject']}", category="TLS",
+                        kind="cert_mismatch", evidence=ev)

@@ -216,12 +216,21 @@ class InfostealerDomain(Module):
                       + ". Sofort: Passwörter/Sessions der betroffenen Konten zurücksetzen, MFA und "
                         "Gerätezustand prüfen, Token für SSO/VPN widerrufen.")
             ctx.finding(sev, f"Mitarbeitenden-Zugangsdaten in Infostealer-Logs ({employees} Geräte)",
-                        detail, category=CATEGORY)
+                        detail, category=CATEGORY, kind="infostealer_employees",
+                        evidence={"Quelle": "Hudson Rock Cavalier (search-by-domain)",
+                                  "Betroffene Geräte (Mitarbeitende)": employees,
+                                  "Letzter Fund": summary["last_employee"],
+                                  "Betroffene Anmeldeseiten": summary["employee_login_hosts"],
+                                  "Stealer-Familien": summary["families"],
+                                  "Passwortstärke (Anteil %)": summary["employee_password_strength"],
+                                  "Hinweis": "Passwörter, Rechnernamen und IPs werden nicht abgerufen/gespeichert."})
         if users:
             ctx.finding("medium", f"Kunden-/Nutzerkonten Ihrer Dienste in Infostealer-Logs ({users})",
                         f"Letzter Fund: {(summary['last_user'] or '?')[:10]}. Risiko für Account-Übernahmen – "
                         "Credential-Stuffing-Schutz, MFA-Angebot und Session-Invalidierung prüfen.",
-                        category=CATEGORY)
+                        category=CATEGORY, kind="infostealer_users",
+                        evidence={"Quelle": "Hudson Rock Cavalier (search-by-domain)", "Betroffene Nutzerkonten": users,
+                                  "Letzter Fund": summary["last_user"], "Drittanbieter-Konten": third})
 
 
 class InfostealerEmail(Module):
@@ -250,7 +259,10 @@ class InfostealerEmail(Module):
         sev = "critical" if age is not None and age <= 365 else "high"
         ctx.finding(sev, f"{mask_email(ent.value, ctx)} auf {len(stealers)} infizierten Rechner(n)",
                     f"Letzter Fund {info['last'] or '?'}. Passwort ändern, Sessions widerrufen, Gerät prüfen.",
-                    category=CATEGORY)
+                    category=CATEGORY, kind="infostealer_email",
+                    evidence={"Quelle": "Hudson Rock Cavalier (search-by-email)", "Adresse": mask_email(ent.value, ctx),
+                              "Infizierte Rechner": len(stealers), "Funddaten": dates[-10:],
+                              "Stealer-Familien": info["families"]})
 
 
 class LeakCheckEmail(Module):
@@ -282,7 +294,10 @@ class LeakCheckEmail(Module):
         ctx.finding(sev, f"{mask_email(ent.value, ctx)} in {d.get('found')} Leak-Quellen",
                     "Betroffene Datenarten: " + (", ".join(fields[:15]) or "?")
                     + (" – enthält Passwörter (Klartext/Hash), Passwort-Wiederverwendung ausschließen."
-                       if "password" in fields else ""), category=CATEGORY)
+                       if "password" in fields else ""), category=CATEGORY, kind="leakcheck_email",
+                    evidence={"Quelle": "LeakCheck Public API", "Adresse": mask_email(ent.value, ctx),
+                              "Leak-Quellen": [f"{s.get('name')} ({s.get('date') or '?'})" for s in sources[:30]],
+                              "Betroffene Datenarten": fields})
 
 
 # --------------------------------------------------------------------------- Ransomware-Leak-Sites
@@ -312,7 +327,9 @@ class RansomwareLeaks(Module):
                 ctx.finding("high", f"„{term}“ in {len(mentions)} Ransomware-Leak(s) Dritter erwähnt",
                             "; ".join(mentions[:15]) + ". Möglicherweise Lieferanten/Partner/Kunden – prüfen, ob "
                             "Daten Ihrer Organisation betroffen sind (Verträge, Zugänge, geteilte Konten).",
-                            category=CATEGORY)
+                            category=CATEGORY, kind="ransomware_third_party",
+                            evidence={"Quelle": "ransomware.live (searchvictims)", "Suchbegriff": term,
+                                      "Erwähnungen (Opfer, Gruppe, Datum)": mentions[:30]})
 
     async def _handle(self, v: dict, term: str, ent, ctx) -> str | None:
         victim = (v.get("victim") or v.get("post_title") or "").strip()
@@ -341,7 +358,12 @@ class RansomwareLeaks(Module):
             ctx.finding("critical", f"Auf Ransomware-Leak-Site gelistet: {victim} ({group}, {when})",
                         f"Gruppe {group} führt „{victim}“ als Opfer. Details: {v.get('url') or '–'}. "
                         "Incident-Response einleiten bzw. Abgleich mit bekanntem Vorfall, Datenumfang klären, "
-                        "Meldepflichten (Art. 33 DSGVO, NIS2) prüfen.", entity=e, category=CATEGORY)
+                        "Meldepflichten (Art. 33 DSGVO, NIS2) prüfen.", entity=e, category=CATEGORY,
+                        kind="ransomware_listed",
+                        evidence={"Quelle": "ransomware.live", "Gruppe": group, "Opfer": victim, "Datum": when,
+                                  "Land": v.get("country"), "Domain im Eintrag": vdom,
+                                  "ransomware.live": v.get("url"), "Leak-Post (Onion)": claim,
+                                  "Post über Tor erreichbar": data.get("claim_online")})
             return None
         return f"{victim} ({group}, {when})"
 
@@ -382,7 +404,10 @@ class AhmiaSearch(Module):
                 ctx.finding("medium", f"„{term}“ auf {len(hits)} Onion-Seiten erwähnt (Ahmia)",
                             "; ".join(f"{h['title'] or '?'} – {h['url']}" for h in hits[:8])
                             + " – manuell sichten (Leak-Angebote, Zugangs-Verkäufe, Phishing-Kits).",
-                            category=CATEGORY)
+                            category=CATEGORY, kind="onion_mentions",
+                            evidence={"Quelle": "Ahmia (Clearnet-Index)", "Suchbegriff": term,
+                                      "Treffer": [{"Titel": h["title"] or "?", "URL": h["url"],
+                                                   "Ausschnitt": h["snippet"][:200]} for h in hits[:15]]})
 
 
 class TorSearch(Module):
@@ -437,7 +462,11 @@ class TorSearch(Module):
                 if hits:
                     ctx.finding("medium", f"„{term}“ auf {len(hits)} Onion-Seiten gefunden ({name})",
                                 "; ".join(f"{h['title'] or '?'} – {h['url']}" for h in hits[:8])
-                                + " – manuell und isoliert sichten (Tor Browser/Sandbox).", category=CATEGORY)
+                                + " – manuell und isoliert sichten (Tor Browser/Sandbox).", category=CATEGORY,
+                                kind="onion_mentions",
+                                evidence={"Quelle": name, "Suchbegriff": term,
+                                          "Treffer": [{"Titel": h["title"] or "?", "URL": h["url"],
+                                                       "Ausschnitt": h["snippet"][:200]} for h in hits[:15]]})
 
 
 # --------------------------------------------------------------------------- IntelX (Gratis-Key)
@@ -491,4 +520,8 @@ class IntelX(Module):
             ctx.finding("high" if dark else "medium",
                         f"Domain in Intelligence X: {dark} Darknet-, {leaks} Leak/Paste-Treffer",
                         ", ".join(f"{b}: {n}" for b, n in sorted(buckets.items(), key=lambda kv: -kv[1]))
-                        + " – Treffer im IntelX-Portal sichten.", category=CATEGORY)
+                        + " – Treffer im IntelX-Portal sichten.", category=CATEGORY, kind="intelx",
+                        evidence={"Quelle": "Intelligence X", "Treffer gesamt": len(records), "Buckets": buckets,
+                                  "Treffer (Auszug)": [f"{(rec.get('date') or '')[:10]} · "
+                                                       f"{rec.get('bucketh') or rec.get('bucket')} · "
+                                                       f"{(rec.get('name') or '')[:120]}" for rec in records[:20]]})

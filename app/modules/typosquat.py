@@ -97,7 +97,10 @@ class Typosquatting(Module):
                 f"Variante „{v['fuzzer']}“ ist registriert und kann E-Mails empfangen/versenden "
                 f"(MX: {', '.join(v['mx'][:3])}; A: {', '.join(v['a'][:3]) or '–'}). Typisch für Phishing, "
                 "CEO-Fraud und das Abfangen vertippter E-Mails. Empfehlung: im Mail-Gateway markieren/blocken, "
-                "beobachten, ggf. Takedown oder UDRP-Verfahren.", category="Threat Intel")
+                "beobachten, ggf. Takedown oder UDRP-Verfahren.", category="Threat Intel",
+                kind="typosquat_mx",
+                evidence={"Lookalike-Domain": v["domain"], "Permutation (dnstwist)": v["fuzzer"],
+                          "MX": v["mx"], "A": v["a"], "NS": v["ns"]})
 
         ctx.update(ent, {"typosquatting": {"registered": len(variants), "foreign": len(foreign),
                                            "with_mx": len(with_mx), "own_infrastructure": own}})
@@ -108,5 +111,9 @@ class Typosquatting(Module):
                 f"Davon {len(with_mx)} mit Mailserver. Beispiele: {examples}."
                 + (f" {own} weitere nutzen dieselben Name-/Mailserver wie {ctx.root} "
                    "(vermutlich eigene Defensiv-Registrierungen)." if own else ""),
-                entity=ent, category="Threat Intel")
+                entity=ent, category="Threat Intel", kind="typosquat_registered",
+                evidence={"Registrierte Varianten": len(variants), "Fremd registriert": len(foreign),
+                          "Davon mit Mailserver": len(with_mx), "Eigene Infrastruktur": own,
+                          "Lookalikes (Auszug)": [f"{v['domain']} ({v['fuzzer']}{', MX' if v['mx'] else ''})"
+                                                  for v in foreign[:40]]})
         ctx.log(f"{len(variants)} registrierte Varianten, {len(with_mx)} fremde mit MX, {own} eigene")

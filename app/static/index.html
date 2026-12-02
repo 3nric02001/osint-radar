@@ -113,11 +113,23 @@
 
     <div class="tab hidden" id="tab-findings">
       <div class="toolbar">
-        <select id="f-sev"><option value="">Alle Schweregrade</option><option>critical</option><option>high</option><option>medium</option><option>low</option><option>info</option></select>
-        <select id="f-cat"><option value="">Alle Kategorien</option></select>
-        <input id="f-q" placeholder="Suchen …">
+        <div class="seg" id="f-sev" role="group" aria-label="Schweregrad filtern"></div>
+        <select id="f-cat" aria-label="Kategorie"><option value="">Alle Kategorien</option></select>
+        <select id="f-mod" aria-label="Modul"><option value="">Alle Module</option></select>
+        <select id="f-sort" aria-label="Sortierung">
+          <option value="sev">Sortierung: Schweregrad</option><option value="cat">Sortierung: Kategorie</option>
+          <option value="asset">Sortierung: Asset</option><option value="mod">Sortierung: Modul</option>
+          <option value="new">Sortierung: zuletzt erkannt</option>
+        </select>
+        <input id="f-q" placeholder="Titel, Asset, Evidenz durchsuchen …" aria-label="Suchen">
       </div>
-      <div id="findings-list"></div>
+      <div class="f-split">
+        <div class="f-list-wrap">
+          <div class="f-list-head"><span id="f-count"></span><span class="muted kbd-hint">↑/↓ wechseln · Esc schließen</span></div>
+          <div id="findings-list" role="listbox" aria-label="Findings"></div>
+        </div>
+        <aside id="finding-detail" class="f-detail" aria-live="polite"></aside>
+      </div>
     </div>
 
     <div class="tab hidden" id="tab-graph">

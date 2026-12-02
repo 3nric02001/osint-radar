@@ -25,7 +25,9 @@ CREATE TABLE IF NOT EXISTS relations (
 );
 CREATE TABLE IF NOT EXISTS findings (
     scan_id TEXT, fid TEXT, severity TEXT, title TEXT, detail TEXT, module TEXT,
-    entity_id TEXT, category TEXT, PRIMARY KEY (scan_id, fid)
+    entity_id TEXT, category TEXT, kind TEXT DEFAULT '', evidence TEXT DEFAULT '{}',
+    recommendation TEXT DEFAULT '', refs TEXT DEFAULT '[]', created REAL,
+    PRIMARY KEY (scan_id, fid)
 );
 CREATE TABLE IF NOT EXISTS logs (
     scan_id TEXT, seq INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL, level TEXT, module TEXT, msg TEXT
@@ -57,6 +59,17 @@ class Store:
         self.lock = threading.Lock()
         with self.lock:
             self.conn.executescript(SCHEMA)
+            self._migrate()
+
+    def _migrate(self) -> None:
+        """Ergänzt Spalten, die ältere Datenbanken noch nicht haben (nur additive Änderungen)."""
+        cols = {r["name"] for r in self.conn.execute("PRAGMA table_info(findings)")}
+        for name, ddl in (("kind", "TEXT DEFAULT ''"), ("evidence", "TEXT DEFAULT '{}'"),
+                          ("recommendation", "TEXT DEFAULT ''"), ("refs", "TEXT DEFAULT '[]'"),
+                          ("created", "REAL")):
+            if name not in cols:
+                self.conn.execute(f"ALTER TABLE findings ADD COLUMN {name} {ddl}")
+        self.conn.commit()
 
     def _x(self, sql: str, args: tuple = ()):
         with self.lock:
@@ -171,11 +184,52 @@ class Store:
 
     # ---- Findings -----------------------------------------------------------
     def add_finding(self, scan_id: str, f: Finding) -> None:
-        self._x("INSERT OR REPLACE INTO findings VALUES (?,?,?,?,?,?,?,?)",
-                (scan_id, f.fid, f.severity, f.title, f.detail, f.module, f.entity_id, f.category))
+        """Legt ein Finding an oder aktualisiert es; der Zeitpunkt der ersten Erkennung bleibt erhalten."""
+        self._x(
+            "INSERT INTO findings (scan_id, fid, severity, title, detail, module, entity_id, category, "
+            "kind, evidence, recommendation, refs, created) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) "
+            "ON CONFLICT(scan_id, fid) DO UPDATE SET severity=excluded.severity, detail=excluded.detail, "
+            "category=excluded.category, kind=excluded.kind, evidence=excluded.evidence, "
+            "recommendation=excluded.recommendation, refs=excluded.refs",
+            (scan_id, f.fid, f.severity, f.title, f.detail, f.module, f.entity_id, f.category, f.kind,
+             json.dumps(f.evidence, ensure_ascii=False, default=str), f.recommendation,
+             json.dumps(f.references, ensure_ascii=False), time.time()))
+
+    @staticmethod
+    def _finding_row(r: sqlite3.Row) -> dict:
+        d = dict(r)
+        d["evidence"] = json.loads(d.get("evidence") or "{}")
+        d["references"] = json.loads(d.pop("refs", None) or "[]")
+        d["kind"] = d.get("kind") or ""
+        d["recommendation"] = d.get("recommendation") or ""
+        return d
 
     def get_findings(self, scan_id: str) -> list[dict]:
-        return [dict(r) for r in self._q("SELECT * FROM findings WHERE scan_id=?", (scan_id,))]
+        return [self._finding_row(r) for r in self._q("SELECT * FROM findings WHERE scan_id=?", (scan_id,))]
+
+    def get_finding(self, scan_id: str, fid: str) -> dict | None:
+        rows = self._q("SELECT * FROM findings WHERE scan_id=? AND fid=?", (scan_id, fid))
+        return self._finding_row(rows[0]) if rows else None
+
+    def get_entity(self, scan_id: str, entity_id: str) -> dict | None:
+        rows = self._q("SELECT * FROM entities WHERE scan_id=? AND id=?", (scan_id, entity_id))
+        if not rows:
+            return None
+        d = dict(rows[0])
+        d["data"] = json.loads(d["data"] or "{}")
+        d["in_scope"] = bool(d["in_scope"])
+        return d
+
+    def get_neighbors(self, scan_id: str, entity_id: str, limit: int = 50) -> list[dict]:
+        """Direkt verbundene Entitäten (beide Richtungen) mit Beziehungslabel."""
+        rows = self._q(
+            "SELECT r.src, r.dst, r.label, e.id, e.type, e.value, e.in_scope FROM relations r "
+            "JOIN entities e ON e.scan_id=r.scan_id AND e.id = CASE WHEN r.src=? THEN r.dst ELSE r.src END "
+            "WHERE r.scan_id=? AND (r.src=? OR r.dst=?) LIMIT ?",
+            (entity_id, scan_id, entity_id, entity_id, limit))
+        return [{"id": r["id"], "type": r["type"], "value": r["value"],
+                 "label": r["label"], "direction": "out" if r["src"] == entity_id else "in",
+                 "in_scope": bool(r["in_scope"])} for r in rows]
 
     # ---- Logs ---------------------------------------------------------------
     def add_log(self, scan_id: str, level: str, module: str, msg: str) -> None:

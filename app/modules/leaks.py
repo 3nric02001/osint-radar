@@ -28,7 +28,11 @@ class HibpDomainBreach(Module):
                                            "data_classes": b.get("DataClasses", [])}, rel="breached")
             ctx.finding("high", f"Datenleck des eigenen Dienstes: {b.get('Title', b['Name'])}",
                         f"{b.get('BreachDate')} · {b.get('PwnCount', 0):,} Konten · "
-                        + ", ".join(b.get("DataClasses", [])[:8]), category="Leaks")
+                        + ", ".join(b.get("DataClasses", [])[:8]), category="Leaks", kind="own_breach",
+                        evidence={"Breach": b.get("Title", b["Name"]), "Datum": b.get("BreachDate"),
+                                  "Betroffene Konten": b.get("PwnCount"), "Datenarten": b.get("DataClasses", []),
+                                  "Verifiziert": b.get("IsVerified"),
+                                  "Quelle": f"https://haveibeenpwned.com/PwnedWebsites#{b['Name']}"})
 
 
 class XposedOrNot(Module):
@@ -56,7 +60,8 @@ class XposedOrNot(Module):
             ctx.emit("breach", b, {}, rel="exposed_in")
         ctx.finding("medium", f"{ent.value} in {len(breaches)} Datenlecks",
                     ", ".join(breaches[:10]) + " – Passwort-Wiederverwendung ausschließen, MFA erzwingen.",
-                    category="Leaks")
+                    category="Leaks", kind="email_breaches",
+                    evidence={"Quelle": "XposedOrNot", "Datenlecks": breaches[:50]})
 
 
 class HibpAccounts(Module):
@@ -114,6 +119,11 @@ class GitHubCode(Module):
                         ctx.emit("hostname", h, rel="in_code", parent=rep)
                 if SENSITIVE_FILE.search(path):
                     ctx.finding("high", f"Domain in sensibler Datei auf GitHub: {repo}/{path}",
-                                it.get("html_url", ""), entity=rep, category="Code-Leaks")
+                                it.get("html_url", ""), entity=rep, category="Code-Leaks", kind="github_code_leak",
+                                evidence={"Repository": f"github.com/{repo}", "Datei": path,
+                                          "Link": it.get("html_url", ""),
+                                          "Treffer-Muster": SENSITIVE_FILE.search(path).group(0),
+                                          "Hinweis": "Code-Ausschnitte werden bewusst nicht gespeichert "
+                                                     "(können Zugangsdaten enthalten)."})
             if len(items) < 100:
                 break

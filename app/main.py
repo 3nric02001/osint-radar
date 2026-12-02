@@ -9,6 +9,7 @@ import csv
 import io
 import json
 import logging
+from datetime import datetime
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -162,6 +163,37 @@ async def findings(scan_id: str):
     return _store().get_findings(scan_id)
 
 
+@app.get("/api/scans/{scan_id}/findings/{fid}")
+async def finding_detail(scan_id: str, fid: str):
+    """Ein Finding mit Kontext für die Detailansicht: betroffenes Asset (inkl. Rohdaten), direkt
+    verknüpfte Assets, weitere Findings zum selben Asset, Modulbeschreibung und Verlauf über frühere
+    Scans desselben Ziels."""
+    scan = _scan_or_404(scan_id)
+    store = _store()
+    f = store.get_finding(scan_id, fid)
+    if not f:
+        raise HTTPException(404, "Finding nicht gefunden")
+    mod = app.state.modules.get(f["module"])
+    history = [dict(r) for r in store._q(
+        "SELECT s.id, s.created, s.status, f.severity FROM scans s "
+        "LEFT JOIN findings f ON f.scan_id=s.id AND f.fid=? "
+        "WHERE s.target=? AND s.status='done' AND s.id<>? AND s.created<? ORDER BY s.created DESC LIMIT 10",
+        (fid, scan["target"], scan_id, scan["created"]))]
+    return {
+        **f,
+        "entity": store.get_entity(scan_id, f["entity_id"]),
+        "related": store.get_neighbors(scan_id, f["entity_id"]),
+        "same_entity": [{k: o[k] for k in ("fid", "severity", "title", "category", "module")}
+                        for o in store.get_findings(scan_id)
+                        if o["entity_id"] == f["entity_id"] and o["fid"] != fid],
+        "module_info": {"name": f["module"], "title": mod.title if mod else f["module"],
+                        "description": mod.description if mod else "", "notes": mod.notes if mod else "",
+                        "active": mod.active if mod else False},
+        "history": [{"scan_id": h["id"], "created": h["created"], "present": h["severity"] is not None,
+                     "severity": h["severity"]} for h in history],
+    }
+
+
 @app.get("/api/scans/{scan_id}/logs")
 async def logs(scan_id: str, since: int = 0):
     _scan_or_404(scan_id)
@@ -207,9 +239,13 @@ async def export_csv(scan_id: str, what: str = "findings"):
         for e in _store().get_entities(scan_id):
             w.writerow([e["type"], e["value"], e["in_scope"], e["source"], json.dumps(e["data"], ensure_ascii=False)])
     else:
-        w.writerow(["schweregrad", "kategorie", "titel", "details", "modul", "entitaet"])
+        w.writerow(["schweregrad", "kategorie", "titel", "details", "modul", "entitaet", "empfehlung",
+                    "evidenz", "referenzen", "erkannt"])
         for f in _store().get_findings(scan_id):
-            w.writerow([f["severity"], f["category"], f["title"], f["detail"], f["module"], f["entity_id"]])
+            w.writerow([f["severity"], f["category"], f["title"], f["detail"], f["module"], f["entity_id"],
+                        f["recommendation"], json.dumps(f["evidence"], ensure_ascii=False),
+                        " ".join(r["url"] for r in f["references"]),
+                        datetime.fromtimestamp(f["created"]).isoformat(timespec="seconds") if f["created"] else ""])
     buf.seek(0)
     name = f'osint-{scan["target"]}-{what}.csv'
     return StreamingResponse(iter(["﻿" + buf.getvalue()]), media_type="text/csv",

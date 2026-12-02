@@ -80,7 +80,12 @@ class EmailPattern(Module):
                                             "confidence": "hoch" if score >= 5 else "mittel" if score >= 2 else "niedrig"}})
         ctx.finding("info", f"Vermutetes E-Mail-Schema: {pattern}@{ctx.root}",
                     f"Abgeleitet aus {len(personal)} persönlichen Adressen. Angreifer kombinieren das Schema mit "
-                    "Namen aus LinkedIn/XING für gezieltes Phishing.", entity=root, category="Social Engineering")
+                    "Namen aus LinkedIn/XING für gezieltes Phishing.", entity=root, category="Social Engineering",
+                    kind="email_pattern",
+                    evidence={"Schema": f"{pattern}@{ctx.root}", "Basis (persönliche Adressen)": len(personal),
+                              "Konfidenz": "hoch" if score >= 5 else "mittel" if score >= 2 else "niedrig",
+                              "Stimmen je Schema": dict(votes.most_common(6)),
+                              "Funktionspostfächer": [f"{x}@{ctx.root}" for x in functional][:20]})
 
         # Kandidaten-Adressen nur, wenn Klarnamen ausdrücklich gespeichert werden dürfen
         if ctx.settings.store_person_names and pattern in PATTERNS:

@@ -94,7 +94,10 @@ class DnsRecords(Module):
                     ctx.finding("high", "Mögliches Subdomain-Takeover",
                                 f"{ent.value} zeigt per CNAME auf {target}, das nicht mehr auflöst. "
                                 "Ressource beim Anbieter prüfen oder DNS-Eintrag entfernen.",
-                                category="DNS")
+                                category="DNS", kind="subdomain_takeover",
+                                evidence={"CNAME": f"{ent.value} → {target}",
+                                          f"Auflösung von {target}": "NXDOMAIN / keine Adresse",
+                                          "Anbieter-Suffix": next(x for x in TAKEOVER_SUFFIXES if target.endswith(x))})
             elif t == "MX":
                 for a in ans:
                     mx = a.exchange.to_text().rstrip(".").lower()
@@ -126,7 +129,9 @@ class DnsRecords(Module):
         if is_root and "CAA" not in records:
             ctx.finding("low", "Kein CAA-Record",
                         "Ohne CAA darf jede Zertifizierungsstelle Zertifikate für die Domain ausstellen.",
-                        category="DNS")
+                        category="DNS", kind="no_caa",
+                        evidence={"Abfrage": f"CAA {ent.value}", "Ergebnis": "kein Record",
+                                  "Vorhandene Records": {k: v for k, v in records.items() if k in ("A", "MX", "NS")}})
 
 
 class ReverseDns(Module):

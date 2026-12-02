@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import traceback
 
+from . import remediation
 from .http import Http
 from .models import SEVERITIES, Entity, Finding
 from .module import Module
@@ -32,11 +33,21 @@ class ModuleContext:
         self.run.store.update_entity_data(self.scan_id, entity.id, data)
 
     def finding(self, severity: str, title: str, detail: str = "", entity: Entity | None = None,
-                category: str = "Allgemein") -> None:
+                category: str = "Allgemein", *, kind: str = "", evidence: dict | None = None,
+                recommendation: str = "", references: list[dict] | None = None) -> None:
+        """Meldet ein Finding. `kind` verweist auf den Katalog in remediation.py, aus dem Empfehlung und
+        Referenzen ergänzt werden, sofern das Modul keine eigenen angibt. `evidence` sind die konkreten
+        Belege (Records, Header, CVE-Listen …) – Personenbezug nur pseudonymisiert/maskiert."""
         assert severity in SEVERITIES, severity
         target = entity or self.parent
+        rec, refs = remediation.lookup(kind)
+        seen: set[str] = set()
+        refs = [r for r in list(references or []) + refs
+                if r.get("url") and not (r["url"] in seen or seen.add(r["url"]))]
         self.run.store.add_finding(self.scan_id, Finding(
-            severity, title, detail, self.module.name, target.id if target else f"domain:{self.root}", category))
+            severity, title, detail, self.module.name, target.id if target else f"domain:{self.root}", category,
+            kind=kind, evidence={k: v for k, v in (evidence or {}).items() if v not in (None, "", [], {})},
+            recommendation=recommendation or rec, references=refs))
 
     def log(self, msg: str, level: str = "info") -> None:
         self.run.store.add_log(self.scan_id, level, self.module.name, msg)
