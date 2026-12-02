@@ -1,6 +1,16 @@
 # Stage 1: subfinder bauen (bündelt viele passive Subdomain-Quellen)
-FROM golang:1.24-alpine AS tools
-RUN go install -v github.com/projectdiscovery/subfinder/v2/cmd/subfinder@latest
+# Go-Version und subfinder-Version sind bewusst gepinnt: "@latest" verlangt je nach Release eine neuere
+# Go-Version als das Builder-Image hat (v2.17.0 braucht Go >= 1.26) und bricht den Build dann ab.
+# Gebaut wird nativ für die Zielplattform (amd64 oder arm64, z. B. Apple Silicon); die Prüfsummen der
+# Go-Module prüft "go install" automatisch gegen sum.golang.org.
+# Aktualisieren: SUBFINDER_VERSION und ggf. GO_VERSION anheben (go-Zeile in subfinders go.mod beachten).
+ARG GO_VERSION=1.26.11
+FROM golang:${GO_VERSION}-alpine AS tools
+ARG SUBFINDER_VERSION=v2.17.0
+ENV CGO_ENABLED=0 GOTOOLCHAIN=local
+RUN go install -trimpath -ldflags="-s -w" \
+      github.com/projectdiscovery/subfinder/v2/cmd/subfinder@${SUBFINDER_VERSION} \
+ && /go/bin/subfinder -version
 
 # Stage 2: theHarvester in eigener venv – pinnt viele Abhängigkeiten exakt (u. a. fastapi, httpx),
 # die sich sonst mit denen der App beißen würden
@@ -22,6 +32,11 @@ COPY --from=harvester /opt/theharvester /opt/theharvester
 RUN ln -s /opt/theharvester/bin/theHarvester /usr/local/bin/theHarvester
 COPY requirements.txt requirements-tools.txt ./
 RUN pip install --no-cache-dir -r requirements.txt -r requirements-tools.txt
+# Smoke-Test: alle externen Werkzeuge müssen im Image lauffähig sein (bricht den Build sonst früh ab)
+RUN subfinder -version \
+ && exiftool -ver \
+ && dnstwist --help >/dev/null \
+ && theHarvester --help >/dev/null
 COPY app ./app
 RUN useradd -m radar && mkdir -p /srv/data && chown -R radar /srv/data
 USER radar
