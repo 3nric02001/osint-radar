@@ -244,6 +244,7 @@ app/
     http.py          Gemeinsamer Client, Rate-Limit pro Host, Retries
     search.py        SearXNG / Brave
     report.py        Verdichtung zur Exposure-Übersicht + Score
+    remediation.py   Katalog der Finding-Arten: Empfehlung zur Behebung + Referenzen
     module.py        Basisklasse
     auth.py          Benutzer, Passwort-Hashing, Sessions, API-Tokens, Login-Drossel
   web_auth.py        Auth-Middleware (Login, CSRF, Sicherheits-Header) + /api/auth/*
@@ -275,12 +276,19 @@ class MeinModul(Module):
         data = await ctx.http.get_json(f"https://api.example/{ent.value}")
         for ip in data["ips"]:
             ctx.emit("ip", ip, rel="resolves_to")      # landet automatisch im Graph & ggf. in der Queue
-        ctx.finding("medium", "Titel", "Details", category="Exposure")
+        ctx.finding("medium", "Titel", "Details", category="Exposure",
+                    kind="risky_services",                       # Schlüssel in core/remediation.py
+                    evidence={"Quelle": "https://api.example/…",   # konkrete Belege für die Detailansicht
+                              "Offene Ports": data["ports"]})
 ```
 
-Gute Kandidaten für die Erweiterung sind theHarvester als externer Aufruf (wie bei subfinder),
-Metadaten-Auswertung archivierter Dokumente (exiftool), Typosquatting-Erkennung (dnstwist) und
-ein Scheduler für wiederkehrende Scans mit Diff zum letzten Lauf.
+`kind` holt Empfehlung und Referenzen aus dem Katalog in `app/core/remediation.py` (neue Art dort
+ergänzen); mit `recommendation=` und `references=[{"title", "url"}]` lässt sich das pro Finding
+überschreiben bzw. ergänzen. `evidence` ist ein Dict aus Bezeichnung → Wert (Text, Zahl, Liste oder
+Dict); URLs und CVE-Nummern werden in der GUI verlinkt, Onion-Adressen bewusst nicht. Personenbezug
+in der Evidenz nur pseudonymisiert bzw. maskiert (`pseudonym()`, `mask_email()`), Code-Ausschnitte
+oder Zugangsdaten nie.
+
 
 ## Tests
 
@@ -302,6 +310,19 @@ async def test_mein_modul(web, store, module_ctx):
     await MeinModul().run(ent, ctx)
     assert ...store.get_entities("scan1", "hostname")...
 ```
+
+## Findings-Detailansicht
+
+Im Reiter **Findings** öffnet ein Klick auf ein Finding rechts die Detailansicht (auf schmalen
+Bildschirmen als Seitenpanel): Beschreibung, Empfehlung zur Behebung, Evidenz des Moduls (z. B.
+DNS-Record, Antwort-Header, Zertifikatsdaten, CVE-Liste mit NVD-Links), betroffenes Asset, Modul und
+Quelle, Zeitpunkt der Erkennung, Verlauf über frühere Scans desselben Ziels, Referenzen, weitere
+Findings zum selben Asset, verknüpfte Assets und die Rohdaten des Assets. „Im Graph zeigen“ springt
+zum Knoten, der Graph-Knoten listet umgekehrt seine Findings. Die Liste lässt sich nach Schweregrad,
+Kategorie und Modul filtern, sortieren und volltext-durchsuchen (inkl. Evidenz); ↑/↓ wechselt das
+Finding, Esc schließt. Jedes Finding hat einen Link (`#<scan>/finding/<id>`), auch aus der Übersicht
+und dem Änderungsvergleich heraus. Findings aus Scans vor diesem Update haben noch keine Evidenz;
+dort helfen die Rohdaten des Assets.
 
 ## Wiederkehrende Scans und Änderungsvergleich
 
@@ -342,6 +363,7 @@ Unter **Zeitpläne** lassen sich Zeitpläne pausieren, sofort ausführen, testen
 | POST | `/api/scans` | Scan starten (`target`, `org`, `purpose`, `authorized`, `modules`, `max_depth`) |
 | GET | `/api/scans/{id}` | Status, Zähler, Exposure-Übersicht |
 | GET | `/api/scans/{id}/findings` · `/entities` · `/graph` · `/logs` | Details |
+| GET | `/api/scans/{id}/findings/{fid}` | Ein Finding mit Evidenz, Empfehlung, Referenzen, Asset, verknüpften Assets und Verlauf |
 | GET | `/api/scans/{id}/export.json` · `/export.csv?what=findings\|entities` | Export |
 | GET | `/api/scans/{id}/diff?base=<id>` | Vergleich mit vorherigem Lauf (oder `base`) |
 | GET | `/api/scans/{id}/diff/payload` | Vorschau des Webhook-Inhalts |

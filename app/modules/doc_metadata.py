@@ -258,6 +258,19 @@ class DocumentMetadata(Module):
             "documents": len(docs), "persons": persons, "accounts": len(accounts),
             "account_formats": formats.most_common(), "software": software.most_common(15),
             "unc_hosts": unc, "ad_domains": ad}})
+
+        def doc_line(d: dict) -> str:
+            m = d["data"]["meta"]
+            bits = [m.get("file_type") or "?"]
+            if m.get("persons"):
+                bits.append(f"{m['persons']} Autor(en)")
+            if m.get("accounts"):
+                bits.append(f"{len(m['accounts'])} Kennung(en)")
+            if m.get("unc_hosts"):
+                bits.append("UNC: " + ", ".join(m["unc_hosts"][:3]))
+            return f"{d['value']} – " + ", ".join(bits)
+
+        acc_label = [a if isinstance(a, str) else f"{a['id']} ({a['format']})" for a in accounts.values()]
         ctx.finding(
             "low" if persons or accounts else "info",
             f"{len(docs)} öffentliche Dokumente mit auswertbaren Metadaten",
@@ -266,17 +279,26 @@ class DocumentMetadata(Module):
             + ". Häufigste Software: " + (", ".join(f"{s} ({n})" for s, n in software.most_common(6)) or "–")
             + ". Empfehlung: Metadaten vor Veröffentlichung entfernen (z. B. Office „Dokument prüfen“, "
               "PDF-Export ohne Dokumenteigenschaften, exiftool -all=).",
-            entity=root, category="Dokumente")
+            entity=root, category="Dokumente", kind="doc_metadata",
+            evidence={"Dokumente": len(docs), "Autorennamen (Anzahl)": persons, "Benutzerkennungen": len(accounts),
+                      "Zeitraum": f"{years[0]}–{years[-1]}" if years else None,
+                      "Software": [f"{s} ({n})" for s, n in software.most_common(15)],
+                      "Betroffene Dokumente": [doc_line(d) for d in docs[:40]]})
         if accounts:
             ctx.finding(
                 "medium", "Benutzerkennungen in Dokument-Metadaten",
                 f"{len(accounts)} Kennungen (Formate: " + ", ".join(f"{f}: {n}" for f, n in formats.most_common())
                 + ")" + (f", AD-Domäne(n): {', '.join(ad)}" if ad else "")
                 + ". Verrät das Login-Schema – Grundlage für Password-Spraying und gezieltes Phishing.",
-                entity=root, category="Dokumente")
+                entity=root, category="Dokumente", kind="doc_accounts",
+                evidence={"Kennungen" + ("" if ctx.settings.store_person_names else " (pseudonymisiert)"): acc_label[:50],
+                          "Formate": dict(formats.most_common()), "AD-Domänen": ad,
+                          "Betroffene Dokumente": [doc_line(d) for d in docs if d["data"]["meta"].get("accounts")][:40]})
         if unc:
             ctx.finding(
                 "medium", "Interne Servernamen in Dokument-Metadaten",
                 "UNC-Pfade (z. B. Dokumentvorlagen) nennen interne Server: " + ", ".join(unc[:15])
                 + ". Hilft Angreifern bei der Orientierung im internen Netz.",
-                entity=root, category="Dokumente")
+                entity=root, category="Dokumente", kind="doc_unc",
+                evidence={"Interne Server": unc,
+                          "Betroffene Dokumente": [doc_line(d) for d in docs if d["data"]["meta"].get("unc_hosts")][:40]})

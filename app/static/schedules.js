@@ -158,7 +158,7 @@ async function loadDiff() {
     ${d.warnings.map((w) => `<div class="note warn-note">${esc(w)}</div>`).join("")}
     <div class="kpis">${kpis.map(([v, l, cls]) => `<div class="kpi"><div class="v ${cls || ""}">${esc(v)}</div><div class="l">${esc(l)}</div></div>`).join("")}</div>
     <div class="grid2">
-      <div class="card"><h3>Neue Findings (${f.new_count})</h3>${f.new.length ? f.new.map(findingHtml).join("") + more(f.new_count, f.new.length) : '<div class="empty">Keine</div>'}</div>
+      <div class="card diff-new"><h3>Neue Findings (${f.new_count})</h3>${f.new.length ? f.new.map(findingHtml).join("") + more(f.new_count, f.new.length) : '<div class="empty">Keine</div>'}</div>
       <div class="card"><h3>Behobene / verschwundene Findings (${f.resolved_count})</h3>${f.resolved.length ? f.resolved.map(findingHtml).join("") + more(f.resolved_count, f.resolved.length) : '<div class="empty">Keine</div>'}
         ${f.severity_changed.length ? `<h3 style="margin-top:16px">Schweregrad geändert</h3>${diffList(f.severity_changed, "", (x) => `${esc(x.title)}: ${esc(x.old_severity)} → <b>${esc(x.severity)}</b>`)}` : ""}</div>
     </div>

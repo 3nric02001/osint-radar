@@ -95,7 +95,12 @@ class Otx(Module):
             if pulses:
                 ctx.finding("medium", f"Domain in {pulses} OTX-Threat-Pulses erwähnt",
                             "Kann auf Phishing-Kampagnen mit Ihrer Marke, Kompromittierung oder "
-                            "Fehlalarme hinweisen. Pulses manuell sichten.", category="Threat Intel")
+                            "Fehlalarme hinweisen. Pulses manuell sichten.", category="Threat Intel",
+                            kind="otx_pulses",
+                            evidence={"Pulses": pulses,
+                                      "Pulse-Namen (Auszug)": [p.get("name", "") for p in
+                                                               r.json().get("pulse_info", {}).get("pulses", [])[:15]],
+                                      "OTX-Seite": f"https://otx.alienvault.com/indicator/domain/{ent.value}"})
 
 
 class Urlscan(Module):

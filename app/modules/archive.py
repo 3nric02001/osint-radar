@@ -52,8 +52,11 @@ class Wayback(Module):
         if sensitive:
             ctx.finding("medium", f"{len(sensitive)} archivierte URLs mit sensiblen Dateiendungen",
                         "z. B. " + ", ".join(sensitive[:5]) + " – prüfen, ob noch erreichbar/im Archiv abrufbar.",
-                        category="Web")
+                        category="Web", kind="archive_sensitive",
+                        evidence={"Quelle": "Wayback Machine (CDX)", "Archivierte URLs gesamt": len(rows),
+                                  "Sensible URLs": sensitive[:50]})
         if docs:
             ctx.finding("info", f"{len(docs)} archivierte Dokumente",
                         "Dokument-Metadaten (Autor, Software, Benutzernamen) können interne Infos verraten.",
-                        category="Web")
+                        category="Web", kind="archive_docs",
+                        evidence={"Quelle": "Wayback Machine (CDX)", "Dokumente (Auszug)": docs[:40]})

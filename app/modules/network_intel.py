@@ -70,7 +70,10 @@ class Rdap(Module):
         ctx.update(ent, {"rdap": info})
         if info["dnssec"] is False:
             ctx.finding("low", "DNSSEC nicht aktiviert",
-                        "DNS-Antworten sind nicht signiert (Schutz gegen Cache-Poisoning fehlt).", category="DNS")
+                        "DNS-Antworten sind nicht signiert (Schutz gegen Cache-Poisoning fehlt).", category="DNS",
+                        kind="dnssec_missing",
+                        evidence={"Quelle": "RDAP", "secureDNS.delegationSigned": False,
+                                  "Registrar": info["registrar"], "Nameserver": info["nameservers"]})
         if info["expires"]:
             try:
                 exp = datetime.fromisoformat(info["expires"].replace("Z", "+00:00"))
@@ -78,7 +81,9 @@ class Rdap(Module):
                 if days < 30:
                     ctx.finding("high" if days < 7 else "medium", f"Domain läuft in {days} Tagen ab",
                                 "Verlängerung prüfen – abgelaufene Domains werden gezielt weiterregistriert.",
-                                category="DNS")
+                                category="DNS", kind="domain_expiring",
+                                evidence={"Quelle": "RDAP", "Ablaufdatum": info["expires"],
+                                          "Registrar": info["registrar"], "Status": info["status"]})
             except ValueError:
                 pass
 
@@ -141,18 +146,29 @@ class InternetDb(Module):
                            f"{' …' if len(foreign) > 3 else ''}). Befund betrifft primär den Hoster; "
                            "prüfen, ob Ihre Anwendung betroffen ist. ")
 
+        ev_base = {"Quelle": f"https://internetdb.shodan.io/{ent.value}",
+                   "Hostnamen auf der IP": j.get("hostnames", [])[:20], "Shared Hosting": bool(foreign)}
         risky = {p: RISKY_PORTS[p] for p in ports if p in RISKY_PORTS}
         if risky:
             sev = "high" if set(risky) & {23, 445, 3389, 2375, 6379, 9200, 27017, 11211, 5900} else "medium"
             ctx.finding(sev, f"Kritische Dienste offen auf {ent.value}",
                         ", ".join(f"{p}/{n}" for p, n in risky.items())
-                        + " – sollten nicht direkt aus dem Internet erreichbar sein.", category="Exposure")
+                        + " – sollten nicht direkt aus dem Internet erreichbar sein.", category="Exposure",
+                        kind="risky_services",
+                        evidence={**ev_base, "Kritische Ports": [f"{p}/{n}" for p, n in risky.items()],
+                                  "Alle offenen Ports": ports, "Erkannte Dienste (CPE)": j.get("cpes", [])})
         if vulns:
             ctx.finding("medium" if foreign else "high", f"{len(vulns)} potenzielle CVEs auf {ent.value}",
                         shared_note + "Laut Shodan (versionsbasiert, nicht verifiziert): " + ", ".join(vulns[:10])
-                        + (" …" if len(vulns) > 10 else ""), category="Schwachstellen")
+                        + (" …" if len(vulns) > 10 else ""), category="Schwachstellen",
+                        kind="potential_cves",
+                        evidence={**ev_base, "CVEs": sorted(vulns), "Erkannte Dienste (CPE)": j.get("cpes", []),
+                                  "Offene Ports": ports})
         if "eol-product" in tags or "eol-os" in tags:
             ctx.finding("low" if foreign else "medium", f"End-of-Life-Software auf {ent.value}",
-                        shared_note + "Shodan markiert ein Produkt/Betriebssystem ohne Herstellersupport.", category="Schwachstellen")
+                        shared_note + "Shodan markiert ein Produkt/Betriebssystem ohne Herstellersupport.",
+                        category="Schwachstellen", kind="eol_software",
+                        evidence={**ev_base, "Shodan-Tags": tags, "Erkannte Dienste (CPE)": j.get("cpes", [])})
         if "self-signed" in tags:
-            ctx.finding("low", f"Selbstsigniertes Zertifikat auf {ent.value}", "", category="TLS")
+            ctx.finding("low", f"Selbstsigniertes Zertifikat auf {ent.value}", "", category="TLS",
+                        kind="cert_selfsigned", evidence={**ev_base, "Shodan-Tags": tags, "Offene Ports": ports})

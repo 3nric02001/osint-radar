@@ -21,7 +21,14 @@ const TYPE_COLORS = {
 };
 
 const state = { meta: null, modules: [], scanId: null, scan: null, logSeq: 0, timer: null, cy: null,
-  tab: "overview", findings: [], entities: [], graphLoaded: false };
+  tab: "overview", findings: [], entities: [], graphLoaded: false, sevFilter: new Set(), fid: null, visible: [] };
+const fmtTs = (ts) => ts ? new Date(ts * 1000).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" }) : "–";
+const modTitle = (name) => state.modules.find((m) => m.name === name)?.title || name;
+const typeLabel = (t) => state.meta?.entity_types[t] || t;
+const splitId = (id) => { const i = String(id).indexOf(":"); return i < 0 ? ["", id] : [id.slice(0, i), id.slice(i + 1)]; };
+/* Hash: #<scanId> oder #<scanId>/finding/<fid> */
+const parseHash = () => { const [scan, kind, fid] = location.hash.slice(1).split("/"); return { scan, fid: kind === "finding" ? fid : null }; };
+const setHash = (h) => history.replaceState(null, "", h ? `#${h}` : location.pathname);
 
 /* ---------- Init ---------- */
 async function init() {
@@ -43,18 +50,33 @@ async function init() {
   $("#btn-delete").onclick = deleteScan;
   $("#btn-export").onclick = () => $("#export-menu").classList.toggle("hidden");
   $$("#export-menu a").forEach((a) => (a.onclick = () => exportScan(a.dataset.exp)));
-  ["#f-sev", "#f-cat", "#f-q"].forEach((s) => ($(s).oninput = renderFindings));
+  ["#f-cat", "#f-mod", "#f-sort", "#f-q"].forEach((s) => ($(s).oninput = renderFindings));
+  $("#f-sev").onclick = (e) => {
+    const b = e.target.closest("button[data-sev]");
+    if (!b) return;
+    const k = b.dataset.sev;
+    if (!k) state.sevFilter.clear(); else state.sevFilter.has(k) ? state.sevFilter.delete(k) : state.sevFilter.add(k);
+    renderFindings();
+  };
+  $("#findings-list").onclick = (e) => { const r = e.target.closest("[data-fid]"); if (r) openFinding(r.dataset.fid); };
+  $("#finding-detail").onclick = onDetailClick;
+  document.addEventListener("click", (e) => {
+    const r = e.target.closest("#top-findings .finding[data-fid], .diff-new .finding[data-fid], .g-detail [data-fid]");
+    if (r) { e.preventDefault(); openFinding(r.dataset.fid, { switchTo: true }); }
+  });
+  document.addEventListener("keydown", onFindingKeys);
   ["#a-type", "#a-oos", "#a-q"].forEach((s) => ($(s).oninput = renderAssets));
   ["#p-q", "#p-cat", "#p-leaked"].forEach((s) => ($(s).oninput = renderPeopleTables));
   $("#g-oos").onchange = () => loadGraph(true);
   $("#g-layout").onchange = () => runLayout();
   $("#g-fit").onclick = () => state.cy && state.cy.fit(undefined, 30);
   await refreshList();
-  const hash = location.hash.slice(1);
-  if (hash) openScan(hash); else showNew();
+  const h0 = parseHash();
+  if (h0.scan) openScan(h0.scan, h0.fid); else showNew();
   window.addEventListener("hashchange", () => {
-    const h = location.hash.slice(1);
-    if (h && h !== state.scanId) openScan(h);
+    const h = parseHash();
+    if (h.scan && h.scan !== state.scanId) openScan(h.scan, h.fid);
+    else if (h.scan && h.fid && h.fid !== state.fid) openFinding(h.fid, { switchTo: true });
   });
 }
 
@@ -165,10 +187,11 @@ async function startScan(e) {
 }
 
 /* ---------- Scan-Ansicht ---------- */
-async function openScan(id) {
+async function openScan(id, fid = null) {
   stopPolling();
-  Object.assign(state, { scanId: id, logSeq: 0, graphLoaded: false, findings: [], entities: [] });
-  location.hash = id;
+  Object.assign(state, { scanId: id, logSeq: 0, graphLoaded: false, findings: [], entities: [], fid: null });
+  state.sevFilter.clear();
+  if (parseHash().scan !== id) location.hash = id;
   $("#log").innerHTML = "";
   $("#view-new").classList.add("hidden");
   $("#view-schedules").classList.add("hidden");
@@ -177,7 +200,9 @@ async function openScan(id) {
   if (state.cy) { state.cy.destroy(); state.cy = null; }
   $("#g-detail").classList.add("hidden");
   switchTab("overview");
+  renderFindingDetail(null);
   await poll();
+  if (fid) openFinding(fid, { switchTo: true });
   state.timer = setInterval(poll, 2500);
 }
 function stopPolling() { if (state.timer) clearInterval(state.timer); state.timer = null; }
@@ -210,15 +235,16 @@ async function poll() {
 
 function switchTab(tab) {
   state.tab = tab;
+  if (state.scanId) setHash(tab === "findings" && state.fid ? `${state.scanId}/finding/${state.fid}` : state.scanId);
   $$("#tabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
   $$(".tab").forEach((t) => t.classList.toggle("hidden", t.id !== `tab-${tab}`));
   if (state.scanId) loadTab(tab);
 }
 async function loadTab(tab) {
-  if (tab === "findings") { state.findings = await api(`/api/scans/${state.scanId}/findings`); renderFindings(); }
+  if (tab === "findings") await loadFindings();
   if (tab === "assets" || tab === "people") { state.entities = await api(`/api/scans/${state.scanId}/entities`); tab === "assets" ? renderAssets() : renderPeople(); }
   if (tab === "changes") loadDiff();   // schedules.js
-  if (tab === "graph") loadGraph(!state.graphLoaded || ["running", "queued"].includes(state.scan?.status));
+  if (tab === "graph") state.graphTask = loadGraph(!state.graphLoaded || ["running", "queued"].includes(state.scan?.status));
 }
 
 /* ---------- Übersicht ---------- */
@@ -279,21 +305,206 @@ function renderDarkweb(d) {
     </div>`;
 }
 function findingHtml(f) {
-  return `<div class="finding"><span class="sev ${esc(f.severity)}">${esc(SEV_DE[f.severity])}</span><div>
+  return `<div class="finding" data-fid="${esc(f.fid)}" tabindex="0"><span class="sev ${esc(f.severity)}">${esc(SEV_DE[f.severity])}</span><div>
     <div class="t">${esc(f.title)}</div>${f.detail ? `<div class="d">${esc(f.detail)}</div>` : ""}
-    <div class="m">${esc(f.category)} · ${esc(f.module)} · ${esc(f.entity_id)}</div></div></div>`;
+    <div class="m">${esc(f.category)} · ${esc(modTitle(f.module))} · ${esc(splitId(f.entity_id)[1])}</div></div></div>`;
 }
 
-/* ---------- Findings ---------- */
+/* ---------- Findings: Liste ---------- */
+async function loadFindings() {
+  state.findings = await api(`/api/scans/${state.scanId}/findings`);
+  renderFindings();
+}
+const SORTS = {
+  sev: (a, b) => SEV.indexOf(a.severity) - SEV.indexOf(b.severity) || a.title.localeCompare(b.title, "de"),
+  cat: (a, b) => a.category.localeCompare(b.category, "de") || SEV.indexOf(a.severity) - SEV.indexOf(b.severity),
+  asset: (a, b) => splitId(a.entity_id)[1].localeCompare(splitId(b.entity_id)[1], "de") || SEV.indexOf(a.severity) - SEV.indexOf(b.severity),
+  mod: (a, b) => modTitle(a.module).localeCompare(modTitle(b.module), "de") || SEV.indexOf(a.severity) - SEV.indexOf(b.severity),
+  new: (a, b) => (b.created || 0) - (a.created || 0),
+};
+function fillSelect(sel, values, allLabel, label = (v) => v) {
+  const cur = sel.value;
+  sel.innerHTML = `<option value="">${allLabel}</option>` + values.map((v) =>
+    `<option value="${esc(v)}" ${v === cur ? "selected" : ""}>${esc(label(v))}</option>`).join("");
+}
 function renderFindings() {
-  const cats = [...new Set(state.findings.map((f) => f.category))].sort();
-  const sel = $("#f-cat"), cur = sel.value;
-  sel.innerHTML = '<option value="">Alle Kategorien</option>' + cats.map((c) => `<option ${c === cur ? "selected" : ""}>${esc(c)}</option>`).join("");
-  const sev = $("#f-sev").value, cat = $("#f-cat").value, q = $("#f-q").value.toLowerCase();
-  const list = state.findings
-    .filter((f) => (!sev || f.severity === sev) && (!cat || f.category === cat) && (!q || `${f.title} ${f.detail} ${f.entity_id}`.toLowerCase().includes(q)))
-    .sort((a, b) => SEV.indexOf(a.severity) - SEV.indexOf(b.severity));
-  $("#findings-list").innerHTML = list.length ? list.map(findingHtml).join("") : '<div class="empty" style="padding:12px 0">Keine Findings</div>';
+  const all = state.findings;
+  const counts = Object.fromEntries(SEV.map((k) => [k, all.filter((f) => f.severity === k).length]));
+  $("#f-sev").innerHTML = `<button data-sev="" class="${state.sevFilter.size ? "" : "on"}">Alle <b>${all.length}</b></button>` +
+    SEV.map((k) => `<button data-sev="${k}" class="${state.sevFilter.has(k) ? "on" : ""}" ${counts[k] ? "" : "disabled"}><i class="dot ${k}"></i>${SEV_DE[k]} <b>${counts[k]}</b></button>`).join("");
+  fillSelect($("#f-cat"), [...new Set(all.map((f) => f.category))].sort(), "Alle Kategorien");
+  fillSelect($("#f-mod"), [...new Set(all.map((f) => f.module))].sort((a, b) => modTitle(a).localeCompare(modTitle(b), "de")), "Alle Module", modTitle);
+  const cat = $("#f-cat").value, mod = $("#f-mod").value, q = $("#f-q").value.trim().toLowerCase();
+  const list = all.filter((f) => (!state.sevFilter.size || state.sevFilter.has(f.severity)) && (!cat || f.category === cat) && (!mod || f.module === mod)
+      && (!q || `${f.title} ${f.detail} ${f.entity_id} ${f.recommendation} ${JSON.stringify(f.evidence)}`.toLowerCase().includes(q)))
+    .sort(SORTS[$("#f-sort").value] || SORTS.sev);
+  state.visible = list;
+  $("#f-count").textContent = list.length === all.length ? `${all.length} Findings` : `${list.length} von ${all.length} Findings`;
+  $("#findings-list").innerHTML = list.length ? list.map((f) => {
+    const [t, v] = splitId(f.entity_id);
+    return `<div class="f-row ${f.fid === state.fid ? "sel" : ""}" data-fid="${esc(f.fid)}" role="option" aria-selected="${f.fid === state.fid}">
+      <span class="sev ${esc(f.severity)}">${esc(SEV_DE[f.severity])}</span>
+      <div class="f-main"><div class="t">${esc(f.title)}</div>
+        <div class="m"><span>${esc(f.category)}</span><span>${esc(modTitle(f.module).replace(/\s*\(.*\)$/, ""))}</span><span class="mono" title="${esc(typeLabel(t))}">${esc(v)}</span></div></div>
+    </div>`;
+  }).join("") : `<div class="empty f-empty">${all.length ? "Keine Findings für diese Filter" : "Noch keine Findings"}</div>`;
+}
+
+/* ---------- Findings: Detailansicht ---------- */
+async function openFinding(fid, { switchTo = false } = {}) {
+  if (!fid || !state.scanId) return;
+  state.fid = fid;
+  if (switchTo && state.tab !== "findings") switchTab("findings");
+  else if (state.tab === "findings") setHash(`${state.scanId}/finding/${fid}`);
+  $$("#findings-list .f-row").forEach((r) => { const on = r.dataset.fid === fid; r.classList.toggle("sel", on); r.setAttribute("aria-selected", on); });
+  $("#findings-list .f-row.sel")?.scrollIntoView({ block: "nearest" });
+  $("#finding-detail").innerHTML = '<div class="empty fd-pad">Lade …</div>';
+  $("#finding-detail").classList.add("open");
+  try {
+    const d = await api(`/api/scans/${state.scanId}/findings/${encodeURIComponent(fid)}`);
+    if (state.fid === fid) renderFindingDetail(d);
+  } catch (err) {
+    if (state.fid === fid) $("#finding-detail").innerHTML = `<div class="fd-pad"><div class="error">${esc(err.message)}</div>
+      <div class="muted" style="margin-top:6px">Das Finding existiert in diesem Scan nicht (mehr).</div></div>`;
+  }
+}
+function closeFinding() {
+  state.fid = null;
+  renderFindingDetail(null);
+  $$("#findings-list .f-row.sel").forEach((r) => r.classList.remove("sel"));
+  if (state.scanId) setHash(state.scanId);
+}
+function onFindingKeys(e) {
+  if (state.tab !== "findings" || $("#view-scan").classList.contains("hidden")) return;
+  if (["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement?.tagName)) return;
+  if (e.key === "Escape" && state.fid) { closeFinding(); return; }
+  if (!["ArrowDown", "ArrowUp", "j", "k"].includes(e.key) || !state.visible.length) return;
+  e.preventDefault();
+  const i = state.visible.findIndex((f) => f.fid === state.fid);
+  const step = e.key === "ArrowDown" || e.key === "j" ? 1 : -1;
+  const next = state.visible[Math.min(state.visible.length - 1, Math.max(0, i < 0 ? 0 : i + step))];
+  if (next && next.fid !== state.fid) openFinding(next.fid);
+}
+
+/* Werte der Evidenz: URLs (nur http/https) und CVE-Nummern werden verlinkt, Onion-Adressen bewusst nicht. */
+const URL_RE = /\bhttps?:\/\/[^\s<>"'„“)]+/g;
+const CVE_RE = /\bCVE-\d{4}-\d{4,7}\b/g;
+const isOnion = (u) => { try { return new URL(u).hostname.toLowerCase().endsWith(".onion"); } catch { return /\.onion\b/i.test(u); } };
+function linkify(text) {
+  const str = String(text ?? "");
+  const parts = [];
+  let last = 0;
+  const rx = new RegExp(`${URL_RE.source}|${CVE_RE.source}`, "g");
+  for (const m of str.matchAll(rx)) {
+    parts.push(esc(str.slice(last, m.index)));
+    const v = m[0].replace(/[.,;:]+$/, "");
+    if (v.startsWith("CVE-")) parts.push(`<a href="https://nvd.nist.gov/vuln/detail/${esc(v)}" target="_blank" rel="noopener noreferrer">${esc(v)}</a>`);
+    else if (isOnion(v)) parts.push(`<span class="onion" title="Onion-Adresse – nur isoliert (Tor Browser/Sandbox) öffnen">${esc(v)}</span>`);
+    else parts.push(`<a href="${esc(v)}" target="_blank" rel="noopener noreferrer">${esc(v)}</a>`);
+    parts.push(esc(m[0].slice(v.length)));
+    last = m.index + m[0].length;
+  }
+  parts.push(esc(str.slice(last)));
+  return parts.join("");
+}
+function evValue(v, depth = 0) {
+  if (v === null || v === undefined || v === "") return '<span class="muted">–</span>';
+  if (typeof v === "boolean") return v ? "ja" : "nein";
+  if (typeof v === "number") return esc(v.toLocaleString("de-DE"));
+  if (Array.isArray(v)) {
+    if (!v.length) return '<span class="muted">–</span>';
+    // Kurze Werte (Ports, Tags …) platzsparend nebeneinander
+    if (v.length <= 40 && v.every((x) => typeof x === "number" || (typeof x === "string" && x.length <= 16 && !/\s/.test(x))))
+      return `<span class="ev-inline">${v.map((x) => `<span>${linkify(typeof x === "number" ? x : x)}</span>`).join("")}</span>`;
+    const LIMIT = 12;
+    const item = (x, i) => `<li class="${i >= LIMIT ? "hidden ev-x" : ""}">${typeof x === "object" && x !== null ? evValue(x, depth + 1) : linkify(x)}</li>`;
+    return `<ul class="ev-list">${v.map(item).join("")}${v.length > LIMIT ? `<li class="ev-more"><a href="#" data-act="more">+ ${v.length - LIMIT} weitere anzeigen</a></li>` : ""}</ul>`;
+  }
+  if (typeof v === "object") {
+    if (depth > 3) return `<code>${esc(JSON.stringify(v))}</code>`;
+    return `<div class="kv ev-kv sub">${Object.entries(v).map(([k, x]) => `<span class="k">${esc(k)}</span><span class="v">${evValue(x, depth + 1)}</span>`).join("")}</div>`;
+  }
+  const str = String(v);
+  return str.length > 60 && /\s/.test(str) && !/^https?:/.test(str) ? `<span class="prose">${linkify(str)}</span>` : linkify(str);
+}
+function renderFindingDetail(d) {
+  const el = $("#finding-detail");
+  if (!d) {
+    el.classList.remove("open");
+    el.innerHTML = `<div class="fd-empty"><div class="t">Kein Finding ausgewählt</div>
+      <div class="muted">Wähle links ein Finding, um Evidenz, betroffene Assets und die Empfehlung zur Behebung zu sehen.</div></div>`;
+    return;
+  }
+  const [etype, evalue] = splitId(d.entity_id);
+  const ent = d.entity, mi = d.module_info;
+  const ev = Object.entries(d.evidence || {});
+  const prev = d.history.filter((h) => h.present);
+  const hist = !d.history.length ? "erster Scan dieses Ziels"
+    : !d.history[0].present ? `<span class="bad">neu</span> seit dem Scan vom ${esc(fmtTs(d.history[0].created))}`
+    : `bereits in ${prev.length} von ${d.history.length} früheren Scans, zuerst am ${esc(fmtTs(prev[prev.length - 1].created))}`;
+  const section = (title, body, extra = "") => body ? `<section class="fd-sec ${extra}"><h4>${title}</h4>${body}</section>` : "";
+  el.innerHTML = `
+    <header class="fd-head">
+      <div class="fd-top"><span class="sev ${esc(d.severity)}">${esc(SEV_DE[d.severity])}</span><span class="muted">${esc(d.category)}</span>
+        <button class="icon-btn" data-act="close" title="Schließen (Esc)" aria-label="Schließen">✕</button></div>
+      <h2>${esc(d.title)}</h2>
+      <div class="fd-actions">
+        <button class="btn sm" data-act="graph" data-id="${esc(d.entity_id)}">Im Graph zeigen</button>
+        <button class="btn sm" data-act="asset" data-v="${esc(evalue)}" data-t="${esc(etype)}">In Assets anzeigen</button>
+        <button class="btn sm" data-act="copy">Link kopieren</button>
+      </div>
+    </header>
+    ${section("Beschreibung", d.detail ? `<p class="fd-text">${linkify(d.detail)}</p>` : "")}
+    ${section("Empfehlung", d.recommendation ? `<p class="fd-text">${esc(d.recommendation)}</p>` : "", "fd-rec")}
+    ${section(`Evidenz`, ev.length ? `<div class="kv ev-kv">${ev.map(([k, v]) => `<span class="k">${esc(k)}</span><span class="v">${evValue(v)}</span>`).join("")}</div>`
+      : '<div class="muted">Das Modul hat für dieses Finding keine strukturierten Belege gespeichert (Finding aus einem älteren Scan). Rohdaten des Assets siehe unten.</div>')}
+    ${section("Details", `<div class="kv">
+      <span class="k">Betroffenes Asset</span><span class="v"><span class="muted">${esc(typeLabel(etype))}</span><br><span class="mono">${esc(evalue)}</span>${ent && !ent.in_scope ? ' <span class="badge">außerhalb Scope</span>' : ""}</span>
+      <span class="k">Modul</span><span class="v">${esc(mi.title)}${mi.active ? ' <span class="badge active">aktiv</span>' : ""}${mi.description ? `<div class="muted">${esc(mi.description)}</div>` : ""}${mi.notes ? `<div class="muted">${esc(mi.notes)}</div>` : ""}</span>
+      <span class="k">Erkannt</span><span class="v">${esc(fmtTs(d.created))}</span>
+      <span class="k">Verlauf</span><span class="v">${hist}</span>
+      <span class="k">Finding-ID</span><span class="v mono">${esc(d.fid)}</span>
+    </div>`)}
+    ${section("Referenzen", d.references.length ? `<ul class="fd-links">${d.references.map((r) =>
+      `<li><a href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">${esc(r.title)}</a></li>`).join("")}</ul>` : "")}
+    ${section(`Weitere Findings zu diesem Asset (${d.same_entity.length})`, d.same_entity.length ? `<ul class="fd-mini">${d.same_entity.map((o) =>
+      `<li><a href="#" data-fid="${esc(o.fid)}"><span class="dot ${esc(o.severity)}"></span>${esc(o.title)}</a></li>`).join("")}</ul>` : "")}
+    ${section(`Verknüpfte Assets (${d.related.length})`, d.related.length ? `<ul class="fd-rel">${d.related.map((r) =>
+      `<li><span class="muted">${esc(r.direction === "out" ? r.label : `← ${r.label}`)}</span><a href="#" data-act="graph" data-id="${esc(r.id)}" class="mono ${r.in_scope ? "" : "oos"}">${esc(r.value)}</a><span class="muted">${esc(typeLabel(r.type))}</span></li>`).join("")}</ul>` : "")}
+    ${ent ? `<details class="fd-raw"><summary>Rohdaten des Assets</summary><div class="muted">Quelle: ${esc(ent.source || "–")} · Tiefe ${esc(ent.depth)}</div><pre>${esc(JSON.stringify(ent.data, null, 2))}</pre></details>` : ""}`;
+  el.scrollTop = 0;
+}
+async function onDetailClick(e) {
+  const fl = e.target.closest("[data-fid]");
+  if (fl) { e.preventDefault(); openFinding(fl.dataset.fid); return; }
+  const b = e.target.closest("[data-act]");
+  if (!b) return;
+  e.preventDefault();
+  const act = b.dataset.act;
+  if (act === "close") closeFinding();
+  if (act === "more") { const ul = b.closest("ul"); ul.querySelectorAll(":scope > li.ev-x").forEach((li) => li.classList.remove("hidden", "ev-x")); b.closest("li").remove(); }
+  if (act === "graph") showInGraph(b.dataset.id);
+  if (act === "asset") { switchTab("assets"); $("#a-q").value = b.dataset.v; $("#a-type").value = ""; $("#a-oos").checked = true; renderAssets(); }
+  if (act === "copy") {
+    const url = `${location.origin}${location.pathname}#${state.scanId}/finding/${state.fid}`;
+    try { await navigator.clipboard.writeText(url); b.textContent = "Kopiert"; } catch { prompt("Link:", url); }
+    setTimeout(() => (b.textContent = "Link kopieren"), 1500);
+  }
+}
+async function showInGraph(id) {
+  switchTab("graph");
+  await state.graphTask;
+  let n = state.cy?.$id(id);
+  if ((!n || !n.length) && !$("#g-oos").checked) {   // Asset außerhalb Scope → Out-of-Scope einblenden
+    $("#g-oos").checked = true;
+    await loadGraph(true);
+    n = state.cy?.$id(id);
+  }
+  if (!n || !n.length) { $("#g-info").textContent = "Asset ist im Graphen nicht enthalten (Limit oder außerhalb Scope)"; return; }
+  state.cy.elements().unselect();
+  n.select();
+  state.cy.animate({ center: { eles: n }, zoom: Math.max(state.cy.zoom(), 1.4) }, { duration: 250 });
+  n.emit("tap");
 }
 
 /* ---------- Assets ---------- */
@@ -412,10 +623,15 @@ async function loadGraph(force) {
   state.cy.on("tap", "node", async (ev) => {
     const id = ev.target.id();
     const ent = (state.entities.length ? state.entities : (state.entities = await api(`/api/scans/${state.scanId}/entities`))).find((e) => e.id === id);
+    if (!state.findings.length) state.findings = await api(`/api/scans/${state.scanId}/findings`);
+    const nodeFindings = state.findings.filter((f) => f.entity_id === id).sort(SORTS.sev);
     const d = $("#g-detail");
     d.classList.remove("hidden");
     d.innerHTML = `<b>${esc(state.meta.entity_types[ev.target.data("type")] || "")}</b><div class="val" style="font-family:var(--mono);margin:4px 0 8px">${esc(ent?.value || id)}</div>
-      <div class="muted">Quelle: ${esc(ent?.source || "–")} · ${ent?.in_scope ? "im Scope" : "außerhalb Scope"}</div><pre>${esc(JSON.stringify(ent?.data || {}, null, 2))}</pre>`;
+      <div class="muted">Quelle: ${esc(ent?.source || "–")} · ${ent?.in_scope ? "im Scope" : "außerhalb Scope"}</div>
+      ${nodeFindings.length ? `<div class="g-findings"><b>Findings (${nodeFindings.length})</b><ul class="fd-mini">${nodeFindings.map((f) =>
+        `<li><a href="#" data-fid="${esc(f.fid)}"><span class="dot ${esc(f.severity)}"></span>${esc(f.title)}</a></li>`).join("")}</ul></div>` : ""}
+      <pre>${esc(JSON.stringify(ent?.data || {}, null, 2))}</pre>`;
   });
   state.cy.on("tap", (ev) => { if (ev.target === state.cy) $("#g-detail").classList.add("hidden"); });
   runLayout();

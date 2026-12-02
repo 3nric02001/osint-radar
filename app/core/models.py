@@ -52,6 +52,12 @@ class Finding:
     module: str
     entity_id: str
     category: str = "Allgemein"
+    # Detailansicht: Art des Befunds (Schlüssel im Katalog app/core/remediation.py), strukturierte
+    # Evidenz {Bezeichnung: Wert | Liste | Dict}, Empfehlung zur Behebung und Referenzen [{title, url}]
+    kind: str = ""
+    evidence: dict = field(default_factory=dict)
+    recommendation: str = ""
+    references: list = field(default_factory=list)
 
     @property
     def fid(self) -> str:
