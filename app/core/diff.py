@@ -4,6 +4,7 @@ Personen werden nur als Anzahl verglichen (keine Namen/Pseudonyme in Diff oder B
 """
 from __future__ import annotations
 
+from .attribution import is_confirmed
 from .models import SEVERITY_RANK
 from .report import build_summary
 
@@ -68,8 +69,8 @@ def compute_diff(store, scan_id: str, base_id: str | None) -> dict:
         for k in cur_f.keys() & old_f.keys() if cur_f[k]["severity"] != old_f[k]["severity"]
     ]
 
-    persons_now = sum(1 for e in cur_ents if e["type"] == "person")
-    persons_before = sum(1 for e in old_ents if e["type"] == "person")
+    persons_now = sum(1 for e in cur_ents if e["type"] == "person" and is_confirmed(e))
+    persons_before = sum(1 for e in old_ents if e["type"] == "person" and is_confirmed(e))
 
     warnings = []
     if base:

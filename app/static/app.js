@@ -21,9 +21,9 @@ const TYPE_COLORS = {
 };
 
 const state = { meta: null, modules: [], scanId: null, scan: null, logSeq: 0, timer: null, cy: null,
-  tab: "overview", findings: [], entities: [], graphLoaded: false, sevFilter: new Set(), fid: null, visible: [] };
+  tab: "overview", findings: [], entities: [], graphLoaded: false, sevFilter: new Set(), fid: null, visible: [], pid: null };
 const fmtTs = (ts) => ts ? new Date(ts * 1000).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" }) : "–";
-const modTitle = (name) => state.modules.find((m) => m.name === name)?.title || name;
+const modTitle = (name) => state.modules.find((m) => m.name === name)?.title || { person_attribution: "Personen-Zuordnung" }[name] || name;
 const typeLabel = (t) => state.meta?.entity_types[t] || t;
 const splitId = (id) => { const i = String(id).indexOf(":"); return i < 0 ? ["", id] : [id.slice(0, i), id.slice(i + 1)]; };
 /* Hash: #<scanId> oder #<scanId>/finding/<fid> */
@@ -65,8 +65,13 @@ async function init() {
     if (r) { e.preventDefault(); openFinding(r.dataset.fid, { switchTo: true }); }
   });
   document.addEventListener("keydown", onFindingKeys);
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && state.pid && state.tab === "people" && !["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement?.tagName)) closePerson();
+  });
   ["#a-type", "#a-oos", "#a-q"].forEach((s) => ($(s).oninput = renderAssets));
-  ["#p-q", "#p-cat", "#p-leaked"].forEach((s) => ($(s).oninput = renderPeopleTables));
+  ["#p-q", "#p-cat", "#p-status", "#p-leaked"].forEach((s) => ($(s).oninput = renderPeopleTables));
+  $("#people-body").onclick = (e) => { const r = e.target.closest("tr[data-pid]"); if (r) openPerson(r.dataset.pid); };
+  $("#person-detail").onclick = onPersonDetailClick;
   $("#g-oos").onchange = () => loadGraph(true);
   $("#g-layout").onchange = () => runLayout();
   $("#g-fit").onclick = () => state.cy && state.cy.fit(undefined, 30);
@@ -201,6 +206,7 @@ async function openScan(id, fid = null) {
   $("#g-detail").classList.add("hidden");
   switchTab("overview");
   renderFindingDetail(null);
+  closePerson();
   await poll();
   if (fid) openFinding(fid, { switchTo: true });
   state.timer = setInterval(poll, 2500);
@@ -572,12 +578,22 @@ function renderPeople() {
 function renderPeopleTables() {
   const q = $("#p-q").value.trim().toLowerCase(), cat = $("#p-cat").value, leakedOnly = $("#p-leaked").checked;
   const match = (...parts) => !q || parts.join(" ").toLowerCase().includes(q);
+  const status = $("#p-status").value;
   const people = state.entities.filter((e) => e.type === "person")
-    .filter((p) => (!cat || p.data.role_category === cat) && match(p.value, p.data.name, p.data.initials, p.data.role, p.data.role_category, p.data.platform));
+    .filter((p) => (!cat || p.data.role_category === cat) && (!status || pStatus(p) === status)
+      && match(p.value, p.data.name, p.data.initials, p.data.role, p.data.role_category, p.data.platform, (p.data.sources || []).join(" ")))
+    .sort((a, b) => (pStatus(a) === pStatus(b) ? 0 : pStatus(a) === "confirmed" ? -1 : 1) || ((b.data.confidence ?? 100) - (a.data.confidence ?? 100)));
+  const nConf = state.entities.filter((e) => e.type === "person" && pStatus(e) === "confirmed").length;
   $("#cnt-people").textContent = people.length;
-  $("#people-body").innerHTML = people.map((p) => `<tr><td class="val">${esc(p.data.name || `${p.data.initials || ""} ${p.value}`)}</td>
-    <td>${esc(p.data.role_category)}</td><td class="det">${esc(p.data.role || "")}</td><td class="muted">${esc(p.data.platform)}</td></tr>`).join("")
+  $("#p-thresh").textContent = state.entities.some((e) => e.type === "person" && e.data.confidence !== undefined)
+    ? `${nConf} zugeordnet · Zeile anklicken für Belege` : "";
+  $("#people-body").innerHTML = people.map((p) => `<tr data-pid="${esc(p.value)}" class="p-row ${p.value === state.pid ? "sel" : ""} ${pStatus(p) === "unconfirmed" ? "unconf" : ""}">
+    <td class="val">${esc(personLabel(p))}</td>
+    <td><div>${esc(p.data.role_category || "Sonstige")}</div>${p.data.role ? `<div class="muted p-role">${esc(p.data.role)}</div>` : ""}</td>
+    <td>${confCell(p)}</td>
+    <td class="muted">${esc((p.data.sources || [p.data.platform]).filter(Boolean).join(", "))}</td></tr>`).join("")
     || '<tr><td colspan="4" class="empty">Keine Personen</td></tr>';
+  if (state.pid && !people.some((p) => p.value === state.pid)) closePerson();
   const leaks = (e) => [...new Set([...(e.data.breaches || []), ...(e.data.leak_sources || [])])];
   const stealer = (e) => e.data.infostealer?.hits || 0;
   const emails = state.entities.filter((e) => e.type === "email" && e.in_scope)
@@ -591,6 +607,95 @@ function renderPeopleTables() {
       <td>${st ? `<span class="bad">${st} Gerät(e)</span>${e.data.infostealer.last ? ` <span class="muted">${esc(e.data.infostealer.last)}</span>` : ""}` : '<span class="muted">–</span>'}</td>
       <td class="muted">${esc(e.data.found_on || e.source)}</td></tr>`;
   }).join("") || '<tr><td colspan="4" class="empty">Keine Adressen</td></tr>';
+}
+
+/* ---------- Personen: Zuordnung & Belege ---------- */
+const pStatus = (p) => p.data.status || "confirmed";
+const personLabel = (p) => p.data.name || `${p.data.initials || "?"} · ${p.value}`;
+const EV_KIND = { profile_index: "Suchindex-Profil", imprint: "Impressum", doc_author: "Dokument-Metadaten" };
+const DECISION = { confirmed: "zugeordnet", unconfirmed: "unbestätigt", discarded: "verworfen" };
+const FLAG_DE = { former: "ehemalig?", homonym_org: "anderes Unternehmen gleichen Namens", other_employer: "anderer Arbeitgeber", education: "nur Ausbildung" };
+function confMeter(v) {
+  const cls = v >= 60 ? "hi" : v >= 25 ? "mid" : "lo";
+  return `<span class="conf ${cls}" title="Konfidenz ${esc(v)} von 100"><span class="conf-bar"><i style="width:${Math.max(0, Math.min(100, v))}%"></i></span><span class="conf-n">${esc(v)}</span></span>`;
+}
+function confCell(p) {
+  if (p.data.confidence === undefined) return '<span class="muted">– (älterer Scan)</span>';
+  return `${confMeter(p.data.confidence)} <span class="st ${esc(pStatus(p))}">${esc(DECISION[pStatus(p)])}</span>`;
+}
+function reasonList(reasons) {
+  return `<ul class="reasons">${(reasons || []).map((r) => `<li><span class="pts ${r.points > 0 ? "pos" : r.points < 0 ? "neg" : ""}">${r.points > 0 ? "+" : ""}${esc(r.points)}</span><span>${esc(r.text)}</span></li>`).join("")}</ul>`;
+}
+async function openPerson(pid) {
+  state.pid = pid;
+  $$("#people-body tr[data-pid]").forEach((r) => r.classList.toggle("sel", r.dataset.pid === pid));
+  const el = $("#person-detail");
+  el.classList.add("open");
+  $(".p-split").classList.add("open");
+  el.innerHTML = '<div class="empty fd-pad">Lade …</div>';
+  try {
+    const d = await api(`/api/scans/${state.scanId}/people/${encodeURIComponent(pid)}`);
+    if (state.pid === pid) renderPersonDetail(d);
+  } catch (err) {
+    if (state.pid === pid) el.innerHTML = `<div class="fd-pad"><div class="error">${esc(err.message)}</div></div>`;
+  }
+}
+function closePerson() {
+  state.pid = null;
+  $("#person-detail").classList.remove("open");
+  $("#person-detail").innerHTML = "";
+  $(".p-split").classList.remove("open");
+  $$("#people-body tr.sel").forEach((r) => r.classList.remove("sel"));
+}
+function renderPersonDetail(d) {
+  const p = d.entity, dt = p.data, el = $("#person-detail");
+  const evs = [...(dt.evidence || [])].sort((a, b) => (b.confidence || 0) - (a.confidence || 0));
+  const st = pStatus(p);
+  const section = (title, body, extra = "") => body ? `<section class="fd-sec ${extra}"><h4>${title}</h4>${body}</section>` : "";
+  const evCard = (ev) => {
+    const where = ev.url ? `<a href="${esc(ev.url)}" target="_blank" rel="noopener noreferrer">${esc(ev.url)}</a>`
+      : ev.url_note ? `<span class="muted">${esc(ev.url_note)}</span>` : '<span class="muted">–</span>';
+    return `<div class="ev-card">
+      <div class="ev-head"><span class="tag">${esc(ev.source || "?")}</span>${EV_KIND[ev.kind] && EV_KIND[ev.kind] !== ev.source ? `<span class="muted">${esc(EV_KIND[ev.kind])}</span>` : ""}
+        <span class="ev-right">${ev.confidence !== undefined ? confMeter(ev.confidence) : ""} <span class="st ${esc(ev.decision || "")}">${esc(DECISION[ev.decision] || "")}</span></span></div>
+      <div class="kv ev-kv">
+        <span class="k">Fundstelle</span><span class="v">${where}</span>
+        ${ev.query ? `<span class="k">Suchanfrage</span><span class="v">${esc(ev.query)}</span>` : ""}
+        ${ev.title ? `<span class="k">Titel</span><span class="v">${esc(ev.title)}</span>` : ""}
+        ${ev.snippet ? `<span class="k">Auszug</span><span class="v prose-v">${esc(ev.snippet)}</span>` : ""}
+        ${ev.employer ? `<span class="k">Arbeitgeber laut Treffer</span><span class="v">${esc(ev.employer)}</span>` : ""}
+        ${ev.role ? `<span class="k">Rolle</span><span class="v">${esc(ev.role)}</span>` : ev.role_category ? `<span class="k">Rollenkategorie</span><span class="v">${esc(ev.role_category)}</span>` : ""}
+        <span class="k">Gefunden</span><span class="v">${esc(ev.seen ? new Date(ev.seen).toLocaleString("de-DE") : "–")} · Modul ${esc(modTitle(ev.module || "").replace(/\s*\(.*\)$/, "") || ev.module || "–")}</span>
+        ${(ev.flags || []).length ? `<span class="k">Hinweise</span><span class="v">${ev.flags.map((f) => `<span class="badge warn">${esc(FLAG_DE[f] || f)}</span>`).join(" ")}</span>` : ""}
+      </div>
+      <details class="ev-why"><summary>Bewertung dieses Belegs</summary>${reasonList(ev.reasons)}</details>
+    </div>`;
+  };
+  el.innerHTML = `
+    <header class="fd-head">
+      <div class="fd-top"><span class="st ${esc(st)}">${esc(DECISION[st])}</span><span class="muted">${esc(dt.role_category || "Sonstige")}</span>
+        <button class="icon-btn" data-act="close" title="Schließen (Esc)" aria-label="Schließen">✕</button></div>
+      <h2 class="mono-h">${esc(personLabel(p))}</h2>
+      ${dt.confidence !== undefined ? `<div class="p-conf">${confMeter(dt.confidence)}<span class="muted">Zuordnung ab ${esc(d.thresholds.confirm)} · verworfen unter ${esc(d.thresholds.discard)}</span></div>` : ""}
+      <div class="fd-actions"><button class="btn sm" data-act="graph" data-id="${esc(p.id)}">Im Graph zeigen</button></div>
+    </header>
+    ${section(st === "confirmed" ? "Warum zugeordnet" : "Warum unbestätigt", dt.reasons ? reasonList(dt.reasons)
+      + `<div class="muted p-sum">Summe: ${esc(dt.confidence)} von 100 · ${esc(dt.evidence_count || evs.length)} Beleg(e) aus ${esc((dt.sources || []).length)} Quelle(n)</div>` : '<div class="muted">Person aus einem älteren Scan – keine Bewertung gespeichert.</div>', st === "confirmed" ? "fd-rec" : "fd-unconf")}
+    ${section(`Belege (${evs.length})`, evs.length ? evs.map(evCard).join("") : "")}
+    ${section(`Firmen-E-Mail-Adressen (${d.emails.length})`, d.emails.length ? `<ul class="fd-rel">${d.emails.map((e) =>
+      `<li><span class="mono">${esc(e.address)}</span><span>${e.leaks.length ? `<span class="bad">${e.leaks.length} Leak(s)</span> <span class="muted">${esc(e.leaks.slice(0, 5).join(", "))}</span>` : '<span class="muted">keine Leaks</span>'}</span><span>${e.infostealer ? `<span class="bad">Infostealer: ${esc(e.infostealer)}</span>` : ""}</span></li>`).join("")}</ul>` : "")}
+    ${section(`Verknüpfte Assets (${d.related.length})`, d.related.length ? `<ul class="fd-rel">${d.related.map((r) =>
+      `<li><span class="muted">${esc(r.direction === "out" ? r.label : `← ${r.label}`)}</span><a href="#" data-act="graph" data-id="${esc(r.id)}" class="mono">${esc(r.value)}</a><span class="muted">${esc(typeLabel(r.type))}</span></li>`).join("")}</ul>` : "")}
+    ${d.names_stored ? "" : '<div class="fd-pad muted p-privacy">Namen sind pseudonymisiert und in Titel/Auszug durch Initialen ersetzt. Profil-URLs werden nicht gespeichert; die Suchanfrage reicht, um den Fund nachzuvollziehen.</div>'}
+    <details class="fd-raw"><summary>Rohdaten</summary><pre>${esc(JSON.stringify(dt, null, 2))}</pre></details>`;
+  el.scrollTop = 0;
+}
+function onPersonDetailClick(e) {
+  const b = e.target.closest("[data-act]");
+  if (!b) return;
+  e.preventDefault();
+  if (b.dataset.act === "close") closePerson();
+  if (b.dataset.act === "graph") showInGraph(b.dataset.id);
 }
 
 /* ---------- Graph ---------- */

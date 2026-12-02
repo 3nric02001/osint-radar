@@ -14,6 +14,7 @@ Aus den Rohmetadaten wird nur eine Positivliste von Feldern gespeichert.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -26,7 +27,14 @@ from ..core.module import Module
 from ..core.scope import host_in_root
 from ..core.search import SearchUnavailable, web_search
 from .correlate import shape
-from .people import pseudonym
+from ..core import attribution as att
+from .people import record_person
+
+
+def pseudonym(ctx, value: str) -> str:
+    """Pseudonym für Benutzerkennungen (keine Namensnormalisierung)."""
+    h = hashlib.sha256(f"{ctx.settings.pseudonym_salt}|{value.lower()}".encode()).hexdigest()[:10]
+    return f"P-{h}"
 
 DOC_TYPES = ("pdf", "docx", "doc", "xlsx", "xls", "pptx", "ppt", "odt", "ods", "odp", "rtf")
 DOC_EXT_RE = re.compile(r"\.(" + "|".join(DOC_TYPES) + r")$", re.I)
@@ -221,14 +229,13 @@ class DocumentMetadata(Module):
         for acc in dict.fromkeys(raw_accounts):
             accounts.append(acc if store_names else {"id": pseudonym(ctx, acc), "format": account_format(acc)})
 
+        org = att.OrgProfile.build(ctx.org, ctx.root)
         for name in dict.fromkeys(persons):
-            data = {"role_category": "Sonstige", "platform": "Dokument-Metadaten"}
-            if store_names:
-                data["name"] = name
-            else:
-                data["initials"] = "".join(p[0] for p in name.split() if p)[:3].upper()
-            ctx.emit("person", name if store_names else pseudonym(ctx, name), data, rel="metadata_author",
-                     parent=ent)
+            a = att.assess_doc_author(org, info.get("company") or "", ent.in_scope)
+            if att.verdict(a.confidence, ctx.settings) == "discarded":
+                continue
+            record_person(ctx, name, a, basis="doc_author", source="Dokument-Metadaten", url=ent.value,
+                          parent=ent, rel="metadata_author")
         for sw in info["software"]:
             ctx.emit("technology", sw, {"source": "Dokument-Metadaten"}, rel="created_with", parent=ent)
 

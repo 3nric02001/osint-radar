@@ -255,3 +255,26 @@ def test_api_local_auth_needs_session(tmp_path, monkeypatch):
     with TestClient(main.app) as c:
         assert c.post("/api/person-checks", json=BODY).status_code == 401
         assert c.get("/api/person-checks/audit").status_code == 401
+
+
+async def test_mentions_are_scored_for_identity(web, http, store):
+    """Gleiche Logik wie im Scan: Namensvettern bleiben unbestätigt, Firmenbezug macht den Treffer belastbar."""
+    mock_sources(web, hits=False)
+    web.add("http://searx.local/search", json={"results": [
+        {"title": "Erika Muster – CFO – Example AG | LinkedIn", "url": "https://de.linkedin.com/in/em1", "content": ""},
+        {"title": "Erika Muster – Lehrerin – Grundschule Kiel | LinkedIn", "url": "https://de.linkedin.com/in/em2",
+         "content": "Erfahrung: Land Schleswig-Holstein"},
+        {"title": "Erika Muster – Vertrieb – Andere GmbH | XING", "url": "https://www.xing.com/profile/em3", "content": ""},
+        {"title": "Kontakt", "url": "https://verein.example/kontakt", "content": f"Mail: {EMAIL}"}]})
+    c = await run_check(PersonCheckRunner(store, http, pc_settings()), name="Erika Muster", org="Example AG")
+    by_url = {m["url"]: m for m in c.mentions}
+    assert by_url["https://de.linkedin.com/in/em1"]["verdict"] == "confirmed"
+    assert by_url["https://de.linkedin.com/in/em2"]["verdict"] == "unconfirmed"
+    assert "other_employer" in by_url["https://www.xing.com/profile/em3"]["flags"]
+    assert by_url["https://verein.example/kontakt"]["confidence"] >= 70
+    assert c.mentions[0]["confidence"] >= c.mentions[-1]["confidence"]   # sortiert
+    assert all(m["reasons"] for m in c.mentions)
+    assert any(f["title"].endswith("mit belastbarem Bezug zur Person") for f in c.findings)
+    # Firma landet im Audit nur als Feldname, nie als Wert
+    (row,) = store.list_person_check_audit("alice")
+    assert "org" in row["fields"] and "Example AG" not in str(row)

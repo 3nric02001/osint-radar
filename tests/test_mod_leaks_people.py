@@ -1,3 +1,5 @@
+import json
+
 from app.core.models import Entity
 from app.modules.correlate import EmailPattern, ascii_name, shape
 from app.modules.leaks import HibpDomainBreach, XposedOrNot
@@ -60,8 +62,12 @@ async def test_people_pseudonymises_by_default(web, store, module_ctx):
     await PeopleExposure().run(org, ctx)
     (p,) = store.get_entities("scan1", "person")
     assert p["value"].startswith("P-") and "name" not in p["data"]
-    assert p["data"] == {"role_category": "Geschäftsführung", "platform": "LinkedIn", "initials": "EM"}
-    assert "1 Personen öffentlich mit Firmenbezug auffindbar" in findings_by_title(store)
+    assert p["data"]["initials"] == "EM" and p["data"]["pid"] == p["value"]
+    (ev,) = p["data"]["evidence"]
+    assert ev["source"] == "LinkedIn" and ev["role_category"] == "Geschäftsführung" and ev["confidence"] >= 60
+    # Profil-URL enthält den Namen → nicht gespeichert; Suchanfrage zur Reproduktion schon
+    assert "url" not in ev and "linkedin.com" in ev["url_note"] and ev["query"].startswith("site:linkedin.com/in")
+    assert "Erika" not in json.dumps(p) and "Mustermann" not in json.dumps(p)
 
 
 def test_name_helpers():

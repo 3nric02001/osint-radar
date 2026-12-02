@@ -8,10 +8,11 @@ Exposure-Analyse reichen Rolle und Rollenkategorie.
 """
 from __future__ import annotations
 
-import hashlib
 import re
+from collections import Counter
 from urllib.parse import urlparse
 
+from ..core import attribution as att
 from ..core.module import Module
 from ..core.search import SearchUnavailable, web_search
 
@@ -43,7 +44,6 @@ SOCIAL_SOURCES = [
     ("GitHub", 'site:github.com "{org}"', re.compile(r"github\.com/[A-Za-z0-9-]+/?$")),
     ("Kununu", 'site:kununu.com "{org}"', re.compile(r"kununu\.com/de/[^/?]+")),
 ]
-SPLIT_RE = re.compile(r"\s[–—\-|·]\s")
 
 
 def classify_role(text: str) -> str:
@@ -55,90 +55,149 @@ def classify_role(text: str) -> str:
 
 
 def pseudonym(ctx, name: str) -> str:
-    h = hashlib.sha256(f"{ctx.settings.pseudonym_salt}|{name.lower()}".encode()).hexdigest()[:10]
-    return f"P-{h}"
+    """Pseudonym aus dem normalisierten Namen – Schreibvarianten (Titel, Umlaute, Zweitnamen) ergeben
+    dasselbe Pseudonym, damit Belege aus mehreren Quellen zusammengeführt werden."""
+    return att.person_id(ctx.settings.pseudonym_salt, name)
+
+
+def record_person(ctx, name: str, a: att.Assessment, *, basis: str, source: str, url: str = "",
+                  title: str = "", snippet: str = "", query: str = "", role: str = "", parent=None,
+                  rel: str = "candidate_of", url_is_personal: bool = False, other_names: list[str] | None = None):
+    """Legt eine Person datensparsam an bzw. ergänzt einen Beleg (Evidenz) zu einer bestehenden Person.
+
+    Ohne STORE_PERSON_NAMES: Pseudonym als Wert, Namen in Titel/Snippet maskiert, Profil-URLs (enthalten
+    den Namen) nicht gespeichert – dafür die Suchanfrage zur Reproduktion. `other_names`: weitere Namen,
+    die im Auszug vorkommen können (z. B. alle Personen einer Impressumszeile) und ebenfalls maskiert werden."""
+    store_names = ctx.settings.store_person_names
+    pid = pseudonym(ctx, name)
+    role = role or a.role
+    masked = [name, *(other_names or [])]
+    ev = {
+        "kind": basis, "source": source, "module": ctx.module.name, "seen": att.now_iso(),
+        "confidence": a.confidence, "decision": att.verdict(a.confidence, ctx.settings),
+        "reasons": a.reasons, "flags": a.flags, "role_category": classify_role(role) if role else "Sonstige",
+    }
+    if a.employer:
+        ev["employer"] = a.employer[:120] if store_names else att.mask_text(a.employer[:120], masked)
+    if store_names:
+        ev.update({"url": url, "title": title[:200], "snippet": snippet[:300], "role": role[:160]})
+    else:
+        ev["title"] = att.mask_text(title[:200], masked)
+        ev["snippet"] = att.mask_text(snippet[:300], masked)
+        if url_is_personal:
+            host = urlparse(url).hostname or ""
+            ev["url_note"] = f"{host} – Profil-URL nicht gespeichert (enthält den Namen, STORE_PERSON_NAMES=false)"
+        else:
+            ev["url"] = url
+    if query:
+        ev["query"] = query
+    ev = {k: v for k, v in ev.items() if v not in (None, "", [])}
+    salt = ctx.settings.pseudonym_salt
+    data = {"pid": pid, "evidence": [ev], "match_keys": sorted(att.local_key(salt, x)
+                                                               for x in att.local_part_candidates(name))}
+    if store_names:
+        value = next((p["value"] for p in ctx.entities("person") if p["data"].get("pid") == pid),
+                     att.display_name(name))
+        data["name"] = value
+    else:
+        value = pid
+        data["initials"] = att.initials(name)
+    return ctx.emit("person", value, data, rel=rel, parent=parent)
 
 
 def add_person(ctx, name: str, role: str, platform: str, url: str, parent=None):
-    """Legt eine Person datensparsam an. Nutzt Pseudonym, wenn STORE_PERSON_NAMES=false."""
-    store_names = ctx.settings.store_person_names
-    data = {"role_category": classify_role(role), "platform": platform}
-    if store_names:
-        data.update({"name": name, "role": role, "url": url})
-    else:
-        data["initials"] = "".join(p[0] for p in name.split() if p and not p.endswith("."))[:3].upper()
-    value = name if store_names else pseudonym(ctx, name)
-    return ctx.emit("person", value, data, rel="employee_of", parent=parent)
+    """Kompatibilität: Person aus einer amtlichen/eigenen Quelle (z. B. Impressum)."""
+    return record_person(ctx, name, att.assess_imprint(), basis="imprint", source=platform, url=url,
+                         role=role, parent=parent)
 
 
 def org_tokens(org: str) -> list[str]:
     """Kernbegriffe des Firmennamens ohne Rechtsform – für die Treffer-Validierung."""
-    stop = {"gmbh", "ag", "kg", "co", "se", "mbh", "ohg", "ug", "gbr", "e.v.", "ev", "inc", "ltd", "llc",
-            "international", "holding", "group", "gruppe", "&", "und", "the"}
-    return [t for t in re.split(r"[\s,.&+]+", org.lower()) if t and t not in stop and len(t) > 2]
+    return att.OrgProfile.build(org).core
 
 
 def parse_profile(title: str, snippet: str) -> tuple[str, str] | None:
-    title = re.sub(r"\s*[|–-]\s*(LinkedIn|XING)\s*$", "", title, flags=re.I).strip()
-    parts = [p.strip() for p in SPLIT_RE.split(title) if p.strip()]
-    if not parts:
+    p = att.parse_title(title, snippet)
+    if not p:
         return None
-    name = re.sub(r",.*$", "", parts[0]).strip()
-    if not re.match(r"^[A-ZÄÖÜ][\w'.-]+(\s[A-ZÄÖÜ\w'.-]+){1,3}$", name) or len(name) > 60:
-        return None
-    role = " – ".join(parts[1:]) or snippet[:160]
-    return name, role
+    return p["name"], " – ".join(p["segments"]) or snippet[:160]
 
 
 class PeopleExposure(Module):
     name = "people"
     title = "Personen-Exposure (LinkedIn/XING via Suchindex)"
-    description = "Mitarbeitende mit Firmenbezug + Rollenkategorien (CEO-Fraud-/Phishing-Zielgruppen)"
+    description = ("Mitarbeitende mit Firmenbezug + Rollenkategorien (CEO-Fraud-/Phishing-Zielgruppen), "
+                   "mit Konfidenz und Belegen je Person")
     category = "Organisation & Personen"
     consumes = ("organization",)
     requires_any = ("searxng_url", "brave_api_key")
-    notes = "Nutzt nur Suchergebnisse (Titel/Snippet). Namen standardmäßig pseudonymisiert."
+    notes = ("Nutzt nur Suchergebnisse (Titel/Snippet), kein Abruf der Profile. Treffer werden nur "
+             "zugeordnet, wenn der Firmenname belastbar im Arbeitgeber-Kontext steht (PERSON_MIN_CONFIDENCE). "
+             "Namen standardmäßig pseudonymisiert.")
     timeout = 600
 
     async def run(self, ent, ctx):
-        org = ent.value
-        tokens = org_tokens(org) or [org.lower()]
-        seen: set[str] = set()
+        org = att.OrgProfile.build(ent.value, ctx.root)
+        seen_urls: set[str] = set()
+        hits: dict[str, list[tuple]] = {}      # Pseudonym → [(Assessment, Plattform, URL, Treffer, Query)]
+        discarded: Counter = Counter()
+        homonyms: Counter = Counter()
+        queries = 0
         for platform, q, url_re in PROFILE_SOURCES:
-            try:
-                results = await web_search(ctx, q.format(org=org), pages=3)
-            except SearchUnavailable as e:
-                ctx.log(str(e), "warn")
-                return
-            for res in results:
-                if not url_re.search(res["url"]):
-                    continue
-                text = f"{res['title']} {res['snippet']}".lower()
-                if not all(t in text for t in tokens[:2]):
-                    continue  # Firmenname taucht nicht auf → vermutlich falscher Treffer
-                parsed = parse_profile(res["title"], res["snippet"])
-                if not parsed or parsed[0].lower() in seen:
-                    continue
-                seen.add(parsed[0].lower())
-                add_person(ctx, parsed[0], parsed[1], platform, res["url"].split("?")[0], parent=ent)
+            for variant in org.search_variants() or [ent.value]:
+                query = q.format(org=variant)
+                try:
+                    results = await web_search(ctx, query, pages=3)
+                except SearchUnavailable as e:
+                    ctx.log(str(e), "warn")
+                    return
+                queries += 1
+                for res in results:
+                    url = res["url"].split("?")[0].split("#")[0]
+                    if not url_re.search(url) or url in seen_urls:
+                        continue
+                    seen_urls.add(url)
+                    a = att.assess_profile(org, res["title"], res["snippet"], url)
+                    if a is None:
+                        discarded["kein Personenname im Titel"] += 1
+                        continue
+                    pid = pseudonym(ctx, a.name)
+                    if att.verdict(a.confidence, ctx.settings) == "discarded":
+                        discarded[_discard_reason(a)] += 1
+                        homonyms[pid] += 1
+                        continue
+                    hits.setdefault(pid, []).append((a, platform, url, res, query))
 
-        persons = ctx.entities("person")
-        if persons:
-            from collections import Counter
-            roles = Counter(p["data"].get("role_category") for p in persons)
-            hv = sum(n for r, n in roles.items()
-                     if r in {"Geschäftsführung", "Finanzen", "IT/Administration", "Assistenz", "Personal"})
-            ctx.finding("medium" if hv >= 5 else "low",
-                        f"{len(persons)} Personen öffentlich mit Firmenbezug auffindbar",
-                        f"Davon {hv} in typischen Zielgruppen für CEO-Fraud/Spear-Phishing "
-                        f"(Geschäftsführung, Finanzen, IT, Assistenz, HR). Verteilung: "
-                        + ", ".join(f"{r}: {n}" for r, n in roles.most_common()),
-                        entity=ent, category="Social Engineering", kind="people_exposed",
-                        evidence={"Personen gesamt": len(persons), "Davon Hochrisiko-Rollen": hv,
-                                  "Rollenkategorien": dict(roles.most_common()),
-                                  "Fundquellen": dict(Counter(p["data"].get("platform") for p in persons).most_common()),
-                                  "Datenschutz": "Namen pseudonymisiert – Details im Reiter „Personen & Social“."
-                                  if not ctx.settings.store_person_names else None})
+        # Alle in diesem Lauf erkannten Namen maskieren – Snippets nennen gelegentlich Kolleg:innen
+        all_names = sorted({a.name for items in hits.values() for a, *_ in items})
+        for pid, items in hits.items():
+            pent = None
+            for a, platform, url, res, query in items:
+                pent = record_person(ctx, a.name, a, basis="profile_index", source=platform, url=url,
+                                     title=res["title"], snippet=res["snippet"], query=query, parent=ent,
+                                     url_is_personal=True, other_names=all_names)
+            if pent and homonyms.get(pid):
+                ctx.update(pent, {"homonym_hits": homonyms[pid]})
+        n_disc = sum(discarded.values())
+        ctx.update(ent, {"people_search": {"queries": queries, "results": len(seen_urls),
+                                           "candidates": len(hits), "discarded": n_disc,
+                                           "discard_reasons": dict(discarded.most_common())}})
+        ctx.log(f"{len(seen_urls)} Profiltreffer · {len(hits)} Personen mit Firmenbezug · {n_disc} verworfen"
+                + (f" ({', '.join(f'{k}: {v}' for k, v in discarded.most_common())})" if n_disc else ""))
+
+
+def _discard_reason(a: att.Assessment) -> str:
+    if "homonym_org" in a.flags:
+        return "anderes Unternehmen gleichen Namens"
+    if "former" in a.flags:
+        return "ehemalige Tätigkeit"
+    if "other_employer" in a.flags:
+        return "anderer aktueller Arbeitgeber"
+    if "education" in a.flags:
+        return "nur Ausbildung"
+    if not a.org_level:
+        return "Firmenname nicht im Treffer"
+    return "zu geringe Konfidenz"
 
 
 class SocialAccounts(Module):
@@ -151,7 +210,7 @@ class SocialAccounts(Module):
     timeout = 400
 
     async def run(self, ent, ctx):
-        tokens = org_tokens(ent.value) or [ent.value.lower()]
+        tokens = org_tokens(ent.value) or [att.fold(ent.value)]
         for platform, q, url_re in SOCIAL_SOURCES:
             try:
                 results = await web_search(ctx, q.format(org=ent.value))
@@ -163,7 +222,7 @@ class SocialAccounts(Module):
                 m = url_re.search(res["url"])
                 if not m:
                     continue
-                text = f"{res['title']} {res['snippet']} {res['url']}".lower()
+                text = att.fold(f"{res['title']} {res['snippet']} {res['url']}")
                 if not any(t in text for t in tokens):
                     continue
                 acc = "https://" + m.group(0).rstrip("/")

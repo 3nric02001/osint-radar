@@ -10,7 +10,8 @@ import re
 from urllib.parse import urljoin, urlparse
 
 from ..core.module import Module
-from ..modules.people import add_person
+from ..core import attribution as att
+from ..modules.people import record_person
 
 EMAIL_RE = re.compile(r"[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,24}", re.I)
 OBFUSCATED = [(re.compile(r"\s*[\[\(\{]\s*(at|ät|@)\s*[\]\)\}]\s*", re.I), "@"),
@@ -91,7 +92,7 @@ class OrgWebsite(Module):
                 continue
 
         emails, phones, org = set(), set(), {}
-        mgmt: set[str] = set()
+        mgmt: dict[str, tuple[str, str]] = {}   # Name → (Seite, Fundstelle)
         for url, text in texts:
             t = deobfuscate(text)
             for m in EMAIL_RE.findall(t):
@@ -102,7 +103,8 @@ class OrgWebsite(Module):
             if re.search(r"impressum|imprint|legal", url, re.I):
                 phones.update(p.strip() for p in PHONE_RE.findall(t)[:5])
                 for m in MGMT_RE.finditer(t):
-                    mgmt.update(split_names(m.group(1)))
+                    for n in split_names(m.group(1)):
+                        mgmt.setdefault(n, (url, " ".join(m.group(0).split())[:200]))
                 if (m := HRB_RE.search(t)):
                     org["register"] = f"{m.group(1).upper()} {m.group(2).strip()}"
                 if (m := COURT_RE.search(t)):
@@ -116,7 +118,8 @@ class OrgWebsite(Module):
         if org or phones:
             ctx.update(ent, {"imprint": {**org, "phones": sorted(phones)[:5]}})
         org_ent = ctx.entity("organization", ctx.org) if ctx.org else ent
-        for name in sorted(mgmt):
-            add_person(ctx, name, "Geschäftsführer/in (Impressum)", "Impressum", org.get("imprint_url", base),
-                       parent=org_ent)
+        for name, (url, line) in sorted(mgmt.items()):
+            record_person(ctx, name, att.assess_imprint(), basis="imprint", source="Impressum", url=url,
+                          snippet=line, role="Geschäftsführer/in (Impressum)", parent=org_ent,
+                          other_names=list(mgmt))
         ctx.log(f"{len(texts)} Seiten gelesen · {len(emails)} E-Mails · {len(mgmt)} Personen im Impressum")

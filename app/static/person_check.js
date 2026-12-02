@@ -41,7 +41,7 @@ async function startPersonCheck(e) {
   $("#pc-error").textContent = "";
   try {
     const res = await api("/api/person-checks", { method: "POST", body: JSON.stringify({
-      email: f.get("email"), name: f.get("name") || "", username: f.get("username") || "",
+      email: f.get("email"), name: f.get("name") || "", username: f.get("username") || "", org: f.get("org") || "",
       purpose: f.get("purpose"), consent_ref: f.get("consent_ref"), consent: f.get("consent") === "on",
     }) });
     e.target.reset();
@@ -70,7 +70,7 @@ async function pollPersonCheck() {
 function renderPersonResult(c) {
   const el = $("#pc-result");
   el.classList.remove("hidden");
-  const who = [c.email, c.name, c.username && `@${c.username}`].filter(Boolean).map(esc).join(" · ");
+  const who = [c.email, c.name, c.username && `@${c.username}`, c.org].filter(Boolean).map(esc).join(" · ");
   const findings = [...c.findings].sort((a, b) => SEV.indexOf(a.severity) - SEV.indexOf(b.severity));
   el.innerHTML = `<div class="card">
     <div class="scan-head"><div><h3 style="margin:0">Ergebnis: <span class="val" style="font-family:var(--mono)">${who}</span></h3>
@@ -87,10 +87,14 @@ function renderPersonResult(c) {
     <thead><tr><th>Leak</th><th>Datum</th><th>Quelle</th></tr></thead><tbody>
     ${c.breaches.map((b) => `<tr><td>${esc(b.name)}</td><td class="muted">${esc(b.date || "–")}</td><td class="muted">${esc(b.source)}</td></tr>`).join("")}
     </tbody></table></div>` : ""}
-  ${c.mentions.length ? `<div class="card"><h3>Erwähnungen im Suchindex <span class="pill">${c.mentions.length}</span></h3><table class="table">
-    <thead><tr><th>Fundstelle</th><th>Auszug</th><th>Suchbegriff</th></tr></thead><tbody>
-    ${c.mentions.map((m) => `<tr><td><a href="${esc(m.url)}" target="_blank" rel="noopener noreferrer">${esc(m.title || m.url)}</a>${m.social ? ' <span class="badge">Social</span>' : ""}<div class="muted" style="font-size:12px;word-break:break-all">${esc(m.url)}</div></td>
-      <td class="det">${esc(m.snippet)}</td><td class="muted">${esc(m.query)}</td></tr>`).join("")}
+  ${c.mentions.length ? `<div class="card"><h3>Erwähnungen im Suchindex <span class="pill">${c.mentions.length}</span>
+    <span class="muted p-thresh">${c.mentions.filter((m) => m.verdict === "confirmed").length} mit belastbarem Bezug · übrige nur namensgleich (mögliche Namensvettern)</span></h3><table class="table">
+    <thead><tr><th>Fundstelle</th><th>Auszug</th><th>Zuordnung</th><th>Suchbegriff</th></tr></thead><tbody>
+    ${c.mentions.map((m) => `<tr class="${m.verdict === "confirmed" ? "" : "unconf"}"><td><a href="${esc(m.url)}" target="_blank" rel="noopener noreferrer">${esc(m.title || m.url)}</a>${m.social ? ' <span class="badge">Social</span>' : ""}<div class="muted" style="font-size:12px;word-break:break-all">${esc(m.url)}</div></td>
+      <td class="det">${esc(m.snippet)}</td>
+      <td>${m.confidence !== undefined ? `${confMeter(m.confidence)} <span class="st ${esc(m.verdict)}">${esc(DECISION[m.verdict])}</span>
+        <details class="ev-why"><summary>Warum?</summary>${reasonList(m.reasons)}</details>` : ""}</td>
+      <td class="muted">${esc(m.query)}</td></tr>`).join("")}
     </tbody></table></div>` : ""}`;
   $("#pc-discard").onclick = () => discardPersonCheck(c.id);
 }

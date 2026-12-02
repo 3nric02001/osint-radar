@@ -164,6 +164,11 @@ class Store:
                               (json.dumps(merged), scan_id, entity_id))
             self.conn.commit()
 
+    def set_entity_data(self, scan_id: str, entity_id: str, data: dict) -> None:
+        """Ersetzt die Daten einer Entität (statt zusammenzuführen) – z. B. nach der Personen-Konsolidierung."""
+        self._x("UPDATE entities SET data=? WHERE scan_id=? AND id=?",
+                (json.dumps(data, ensure_ascii=False), scan_id, entity_id))
+
     def get_entities(self, scan_id: str, etype: str | None = None) -> list[dict]:
         if etype:
             rows = self._q("SELECT * FROM entities WHERE scan_id=? AND type=? ORDER BY value", (scan_id, etype))
@@ -184,6 +189,18 @@ class Store:
     # ---- Beziehungen --------------------------------------------------------
     def add_relation(self, scan_id: str, src: str, dst: str, label: str, source: str) -> None:
         self._x("INSERT OR IGNORE INTO relations VALUES (?,?,?,?,?)", (scan_id, src, dst, label, source))
+
+    def relabel_relation(self, scan_id: str, src: str, dst: str, label: str) -> None:
+        """Setzt das Label aller Beziehungen src→dst neu (Duplikate werden zusammengefasst)."""
+        with self.lock:
+            rows = self.conn.execute("SELECT label, source FROM relations WHERE scan_id=? AND src=? AND dst=?",
+                                     (scan_id, src, dst)).fetchall()
+            if not rows:
+                return
+            self.conn.execute("DELETE FROM relations WHERE scan_id=? AND src=? AND dst=?", (scan_id, src, dst))
+            self.conn.execute("INSERT OR IGNORE INTO relations VALUES (?,?,?,?,?)",
+                              (scan_id, src, dst, label, rows[0]["source"]))
+            self.conn.commit()
 
     def get_relations(self, scan_id: str) -> list[dict]:
         return [dict(r) for r in self._q("SELECT src, dst, label, source FROM relations WHERE scan_id=?", (scan_id,))]

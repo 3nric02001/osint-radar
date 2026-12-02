@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections import Counter
 
+from .attribution import is_confirmed
 from .models import SEVERITY_RANK
 
 HIGH_VALUE_ROLES = {"Geschäftsführung", "Finanzen", "IT/Administration", "IT-Sicherheit", "Assistenz", "Personal"}
@@ -23,7 +24,8 @@ def build_summary(store, scan_id: str) -> dict:
                 ports[p] += 1
             vulns.update(e["data"].get("vulns", []))
 
-    persons = [e for e in ents if e["type"] == "person"]
+    all_persons = [e for e in ents if e["type"] == "person"]
+    persons = [e for e in all_persons if is_confirmed(e)]
     roles = Counter(e["data"].get("role_category", "Sonstige") for e in persons)
     high_value = sum(n for r, n in roles.items() if r in HIGH_VALUE_ROLES)
     platforms = Counter(e["data"].get("platform", "?") for e in persons)
@@ -70,7 +72,10 @@ def build_summary(store, scan_id: str) -> dict:
             "roles": roles.most_common(),
             "high_value_targets": high_value,
             "platforms": platforms.most_common(),
-            "names_stored": any(not e["value"].startswith("P-") for e in persons),
+            "names_stored": any(not e["value"].startswith("P-") for e in all_persons),
+            "unconfirmed": len(all_persons) - len(persons),
+            "avg_confidence": round(sum(e["data"].get("confidence", 0) for e in persons) / len(persons))
+            if persons and all("confidence" in e["data"] for e in persons) else None,
         },
         "social_accounts": socials[:50],
         "emails": {"total": len(emails), "leaked": len(leaked_emails)},
