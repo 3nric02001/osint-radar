@@ -79,3 +79,21 @@ async def test_ptr(fake_dns, store, module_ctx):
     (ip,) = store.get_entities("scan1", "ip")
     assert ip["data"]["ptr"] == ["static-34.hoster.net"]
     assert "static-34.hoster.net" in entity_values(store, "hostname")
+
+
+async def test_nodata_marks_unresolved(fake_dns, store, module_ctx):
+    """Name existiert (z. B. nur TXT), aber ohne A/AAAA/CNAME → resolves False."""
+    fake_dns.txt("office.example.de", "x")
+    ctx, ent = module_ctx(DnsRecords(), "hostname", "office.example.de")
+    await DnsRecords().run(ent, ctx)
+    (h,) = [e for e in store.get_entities("scan1", "hostname") if e["value"] == "office.example.de"]
+    assert h["data"]["resolves"] is False
+
+
+async def test_dns_outage_does_not_mark_unresolved(fake_dns, store, module_ctx):
+    for t in ("A", "AAAA", "CNAME"):
+        fake_dns.set("www.example.de", t, dns.exception.Timeout)
+    ctx, ent = module_ctx(DnsRecords(), "hostname", "www.example.de")
+    await DnsRecords().run(ent, ctx)
+    (h,) = [e for e in store.get_entities("scan1", "hostname") if e["value"] == "www.example.de"]
+    assert "resolves" not in h["data"]

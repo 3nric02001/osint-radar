@@ -91,3 +91,33 @@ async def test_rdap(web, store, module_ctx):
     assert "DNSSEC nicht aktiviert" in f
     expired = [t for t in f if t.startswith("Domain läuft in")]
     assert expired and f[expired[0]]["severity"] == "high"
+
+
+async def test_internetdb_shared_hosting_downgrades(web, store, module_ctx):
+    """Echter Lauf: Shared-Hosting-IP des Providers lieferte 'high'-CVEs, die den Hoster betreffen."""
+    web.add(f"https://internetdb.shodan.io/{IP}", json={
+        "ports": [80, 443], "cpes": [], "hostnames": ["pi-hole.example.de", "kunde-a.de", "www.kunde-b.de"],
+        "tags": ["eol-product"], "vulns": ["CVE-2013-0942"]})
+    ctx, ent = module_ctx(InternetDb(), "ip", IP)
+    await InternetDb().run(ent, ctx)
+    f = findings_by_title(store)
+    cve = f[f"1 potenzielle CVEs auf {IP}"]
+    assert cve["severity"] == "medium" and cve["detail"].startswith("Shared Hosting")
+    assert "kunde-a.de" in cve["detail"]
+    assert f[f"End-of-Life-Software auf {IP}"]["severity"] == "low"
+    (ip,) = store.get_entities("scan1", "ip")
+    assert ip["data"]["shared_hosting"] is True and ip["data"]["foreign_hostnames"] == ["kunde-a.de", "www.kunde-b.de"]
+
+
+async def test_rdap_de_falls_back_to_denic(web, store, module_ctx):
+    web.add("https://rdap.org/domain/example.de", status=404)
+    web.add("https://rdap.denic.de/domain/example.de", json={
+        "ldhName": "example.de", "status": ["active"],
+        "nameservers": [{"ldhName": "docks17.rzone.de."}],
+        "events": [{"eventAction": "last changed", "eventDate": "2021-04-13T16:27:59+02:00"}], "entities": []})
+    ctx, ent = module_ctx(Rdap())
+    await Rdap().run(ent, ctx)
+    info = root_data(store)["rdap"]
+    assert info["nameservers"] == ["docks17.rzone.de"]
+    assert info["last_changed"] == "2021-04-13T16:27:59+02:00"
+    assert info["dnssec"] is None and findings_by_title(store) == {}   # DENIC liefert kein secureDNS

@@ -4,11 +4,18 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 from ..core.module import Module
+from ..core.scope import host_in_root
 
 RISKY_PORTS = {
     21: "FTP", 23: "Telnet", 445: "SMB", 1433: "MS-SQL", 1521: "Oracle DB", 2375: "Docker-API (ungeschützt)",
     3306: "MySQL", 3389: "RDP", 5432: "PostgreSQL", 5900: "VNC", 6379: "Redis", 9200: "Elasticsearch",
     11211: "Memcached", 27017: "MongoDB", 161: "SNMP", 389: "LDAP", 5985: "WinRM", 5986: "WinRM",
+}
+
+
+# Registry-RDAP-Server für TLDs, die rdap.org (IANA-Bootstrap) nicht auflöst
+RDAP_FALLBACK = {
+    "de": "https://rdap.denic.de/domain/{}",
 }
 
 
@@ -34,8 +41,12 @@ class Rdap(Module):
     notes = "Bei .de liefert DENIC bewusst nur Minimaldaten."
 
     async def run(self, ent, ctx):
-        r = await ctx.http.get(f"https://rdap.org/domain/{ent.value}",
-                               headers={"Accept": "application/rdap+json"})
+        headers = {"Accept": "application/rdap+json"}
+        r = await ctx.http.get(f"https://rdap.org/domain/{ent.value}", headers=headers)
+        tld = ent.value.rsplit(".", 1)[-1]
+        if r.status_code == 404 and tld in RDAP_FALLBACK:
+            # rdap.org kennt nicht alle ccTLDs (z. B. .de) → direkt beim Registry-RDAP fragen
+            r = await ctx.http.get(RDAP_FALLBACK[tld].format(ent.value), headers=headers)
         if r.status_code != 200:
             ctx.log(f"RDAP HTTP {r.status_code}", "warn")
             return
@@ -53,7 +64,7 @@ class Rdap(Module):
             "expires": events.get("expiration"),
             "last_changed": events.get("last changed"),
             "status": j.get("status", []),
-            "nameservers": [n.get("ldhName", "").lower() for n in j.get("nameservers", [])],
+            "nameservers": [n.get("ldhName", "").lower().rstrip(".") for n in j.get("nameservers", [])],
             "dnssec": (j.get("secureDNS") or {}).get("delegationSigned"),
         }
         ctx.update(ent, {"rdap": info})
@@ -121,6 +132,15 @@ class InternetDb(Module):
         for cve in vulns[:50]:
             ctx.emit("vulnerability", cve, {}, rel="potentially_affected")
 
+        # Shared Hosting: Fremde Domains auf derselben IP → Befunde betreffen primär den Hoster
+        foreign = sorted({h for h in j.get("hostnames", []) if not host_in_root(h.lower(), ctx.root)})
+        shared_note = ""
+        if foreign:
+            ctx.update(ent, {"shared_hosting": True, "foreign_hostnames": foreign[:20]})
+            shared_note = (f"Shared Hosting – die IP bedient auch fremde Domains ({', '.join(foreign[:3])}"
+                           f"{' …' if len(foreign) > 3 else ''}). Befund betrifft primär den Hoster; "
+                           "prüfen, ob Ihre Anwendung betroffen ist. ")
+
         risky = {p: RISKY_PORTS[p] for p in ports if p in RISKY_PORTS}
         if risky:
             sev = "high" if set(risky) & {23, 445, 3389, 2375, 6379, 9200, 27017, 11211, 5900} else "medium"
@@ -128,11 +148,11 @@ class InternetDb(Module):
                         ", ".join(f"{p}/{n}" for p, n in risky.items())
                         + " – sollten nicht direkt aus dem Internet erreichbar sein.", category="Exposure")
         if vulns:
-            ctx.finding("high", f"{len(vulns)} potenzielle CVEs auf {ent.value}",
-                        "Laut Shodan (versionsbasiert, nicht verifiziert): " + ", ".join(vulns[:10])
+            ctx.finding("medium" if foreign else "high", f"{len(vulns)} potenzielle CVEs auf {ent.value}",
+                        shared_note + "Laut Shodan (versionsbasiert, nicht verifiziert): " + ", ".join(vulns[:10])
                         + (" …" if len(vulns) > 10 else ""), category="Schwachstellen")
         if "eol-product" in tags or "eol-os" in tags:
-            ctx.finding("medium", f"End-of-Life-Software auf {ent.value}",
-                        "Shodan markiert ein Produkt/Betriebssystem ohne Herstellersupport.", category="Schwachstellen")
+            ctx.finding("low" if foreign else "medium", f"End-of-Life-Software auf {ent.value}",
+                        shared_note + "Shodan markiert ein Produkt/Betriebssystem ohne Herstellersupport.", category="Schwachstellen")
         if "self-signed" in tags:
             ctx.finding("low", f"Selbstsigniertes Zertifikat auf {ent.value}", "", category="TLS")
