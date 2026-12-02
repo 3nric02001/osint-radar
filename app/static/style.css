@@ -142,3 +142,21 @@ input:focus, select:focus { outline: 2px solid var(--accent-d); border-color: tr
 .log { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px; font-family: var(--mono); font-size: 12px; max-height: 70vh; overflow: auto; white-space: pre-wrap; }
 .log .warn { color: var(--medium); } .log .error { color: var(--high); }
 .empty { color: var(--muted); font-size: 13px; }
+
+/* Zeitpläne & Änderungen */
+.grid3 { display: grid; grid-template-columns: 1fr 1fr 2fr; gap: 16px; }
+@media (max-width: 1000px) { .grid3 { grid-template-columns: 1fr; } }
+.recurring { display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 1px dashed var(--line); border-radius: 6px; }
+#btn-schedules { margin-top: -4px; }
+.card-table { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); }
+.row-actions { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
+.row-actions .btn { padding: 4px 9px; font-size: 12.5px; }
+tr.history > td { background: var(--bg); }
+#schedule-msg { margin-top: 10px; }
+.kpi .v.bad { color: var(--high); } .kpi .v.ok { color: var(--accent); }
+.diff-assets { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; }
+.diff-assets h4 { margin: 0 0 6px; font-size: 13px; }
+.diff-list { list-style: none; margin: 0 0 6px; padding: 0; font-family: var(--mono); font-size: 12.5px; word-break: break-all; }
+.diff-list.add li { color: var(--high); } .diff-list.del li { color: var(--accent); }
+.diff-list li { padding: 1px 0; }
+.note.warn-note { border-left-color: var(--medium); }

@@ -91,13 +91,21 @@ class Store:
         return [dict(r) for r in self._q(
             "SELECT id, target, org, status, created, finished FROM scans ORDER BY created DESC")]
 
+    def mark_interrupted(self) -> int:
+        """Scans, die beim letzten Beenden noch liefen, können nicht weiterlaufen → Status „error“."""
+        ids = [r["id"] for r in self._q("SELECT id FROM scans WHERE status IN ('queued', 'running')")]
+        for i in ids:
+            self.add_log(i, "warn", "engine", "Scan durch Neustart der Anwendung unterbrochen")
+            self.set_status(i, "error")
+        return len(ids)
+
     def delete_scan(self, scan_id: str) -> None:
         for t in ("entities", "relations", "findings", "logs"):
             self._x(f"DELETE FROM {t} WHERE scan_id=?", (scan_id,))
         self._x("DELETE FROM scans WHERE id=?", (scan_id,))
 
-    def purge_older_than(self, days: int) -> int:
-        cutoff = time.time() - days * 86400
+    def purge_older_than(self, days: int, now: float | None = None) -> int:
+        cutoff = (time.time() if now is None else now) - days * 86400
         ids = [r["id"] for r in self._q("SELECT id FROM scans WHERE created < ?", (cutoff,))]
         for i in ids:
             self.delete_scan(i)

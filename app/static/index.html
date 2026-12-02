@@ -14,6 +14,7 @@
     <span>OSINT-Radar</span>
   </div>
   <button class="btn primary block" id="btn-new">+ Neuer Scan</button>
+  <button class="btn block" id="btn-schedules">Zeitpläne <span class="pill" id="cnt-schedules"></span></button>
   <div class="side-label">Scans</div>
   <ul id="scan-list" class="scan-list"></ul>
   <div class="side-foot" id="side-foot"></div>
@@ -42,10 +43,29 @@
         <span class="links"><a href="#" data-sel="all">alle</a> · <a href="#" data-sel="passive">nur passiv</a> · <a href="#" data-sel="default">Standard</a></span>
       </div>
       <div id="module-groups"></div>
+      <div class="recurring">
+        <label class="check inline"><input type="checkbox" name="recurring" id="recurring"> Wiederkehrend ausführen und mit dem vorherigen Lauf vergleichen</label>
+        <div class="grid3 hidden" id="recurring-opts">
+          <label>Intervall
+            <select name="interval_hours"><option value="24">täglich</option><option value="168" selected>wöchentlich</option><option value="336">alle 2 Wochen</option><option value="720">alle 30 Tage</option></select>
+          </label>
+          <label>Benachrichtigen
+            <select name="notify_on"><option value="changes" selected>bei Änderungen</option><option value="new_findings">nur bei neuen Findings</option><option value="always">nach jedem Lauf</option><option value="never">nie</option></select>
+          </label>
+          <label><span>Webhook-URL <span class="muted">(optional, sonst NOTIFY_WEBHOOK_URL)</span></span><input name="webhook_url" placeholder="https://chat.example/hooks/…"></label>
+        </div>
+      </div>
       <label class="check"><input type="checkbox" name="authorized" required>
         Ich bin berechtigt, dieses Ziel zu analysieren (eigene Organisation oder schriftlicher Auftrag), und die Verarbeitung ist datenschutzrechtlich abgestimmt.</label>
       <div class="form-actions"><button class="btn primary" type="submit">Scan starten</button><span id="form-error" class="error"></span></div>
     </form>
+  </section>
+
+  <!-- Zeitpläne -->
+  <section id="view-schedules" class="view hidden">
+    <h1>Zeitpläne</h1>
+    <p class="muted">Wiederkehrende Scans laufen im App-Prozess. Nach jedem Lauf wird mit dem vorherigen Lauf desselben Zeitplans verglichen. Neue Zeitpläne legst du unter „Neuer Scan“ mit „Wiederkehrend ausführen“ an.</p>
+    <div id="schedule-list"></div>
   </section>
 
   <!-- Scan-Ansicht -->
@@ -73,6 +93,7 @@
       <button data-tab="graph">Graph</button>
       <button data-tab="assets">Assets <span class="pill" id="cnt-assets"></span></button>
       <button data-tab="people">Personen & Social</button>
+      <button data-tab="changes">Änderungen</button>
       <button data-tab="log">Log</button>
     </nav>
 
@@ -131,9 +152,15 @@
       <div class="card"><h3>Personen</h3><table class="table"><thead><tr><th>Person</th><th>Kategorie</th><th>Rolle</th><th>Quelle</th></tr></thead><tbody id="people-body"></tbody></table></div>
     </div>
 
+    <div class="tab hidden" id="tab-changes">
+      <div class="toolbar"><label class="check inline">Vergleichen mit <select id="d-base"></select></label><span class="muted" id="d-info"></span></div>
+      <div id="diff-view"></div>
+    </div>
+
     <div class="tab hidden" id="tab-log"><pre id="log" class="log"></pre></div>
   </section>
 </main>
 <script src="/static/app.js"></script>
+<script src="/static/schedules.js"></script>
 </body>
 </html>

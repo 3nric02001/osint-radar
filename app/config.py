@@ -46,6 +46,12 @@ class Settings:
     store_person_names: bool = _bool("STORE_PERSON_NAMES", False)
     pseudonym_salt: str = os.getenv("PSEUDONYM_SALT", "bitte-in-.env-aendern")
 
+    # Wiederkehrende Scans
+    scheduler_enabled: bool = _bool("SCHEDULER_ENABLED", True)
+    scheduler_tick_seconds: float = float(os.getenv("SCHEDULER_TICK_SECONDS", "30"))
+    # Standard-Webhook für Änderungsmeldungen (pro Zeitplan überschreibbar), leer = aus
+    notify_webhook_url: str = os.getenv("NOTIFY_WEBHOOK_URL", "")
+
     # Engine
     max_entities: int = int(os.getenv("MAX_ENTITIES", "5000"))
     concurrency: int = int(os.getenv("CONCURRENCY", "8"))

@@ -96,6 +96,10 @@ app/
     search.py        SearXNG / Brave
     report.py        Verdichtung zur Exposure-Übersicht + Score
     module.py        Basisklasse
+    launch.py        Gemeinsamer Startpfad für manuelle und geplante Scans
+    scheduler.py     Zeitpläne (SQLite), Ausführung im App-Prozess, Auswertung + Webhook
+    diff.py          Vergleich zweier Scans: neue/verschwundene Assets, neue/behobene Findings, Score
+  schedules_api.py   REST-Endpunkte für Zeitpläne und Scan-Vergleich
   modules/*.py       Plugins – werden automatisch geladen
   static/            GUI (Vanilla JS + Cytoscape, ohne Build-Schritt)
 ```
@@ -147,6 +151,33 @@ async def test_mein_modul(web, store, module_ctx):
     assert ...store.get_entities("scan1", "hostname")...
 ```
 
+## Wiederkehrende Scans und Änderungsvergleich
+
+Im Formular „Neuer Scan“ den Haken **Wiederkehrend ausführen** setzen, Intervall (täglich bis
+30 Tage) und Benachrichtigung wählen. Der erste Lauf startet sofort, danach im gewählten Takt.
+Zweck und Berechtigungsbestätigung gelten für den Zeitplan und werden jedem Lauf mitgegeben.
+Unter **Zeitpläne** lassen sich Zeitpläne pausieren, sofort ausführen, testen und löschen.
+
+- Der Scheduler läuft im App-Prozess (kein Cron, keine Zusatzabhängigkeit) und prüft alle
+  `SCHEDULER_TICK_SECONDS` Sekunden, was fällig ist. Pro Zeitplan läuft höchstens ein Scan
+  gleichzeitig. War die App offline, werden verpasste Läufe nicht nachgeholt, sondern es gibt einen
+  Lauf und danach wieder den normalen Takt.
+- Nach jedem Lauf wird mit dem **vorherigen abgeschlossenen Lauf desselben Zeitplans** verglichen
+  (ersatzweise mit dem letzten abgeschlossenen Scan desselben Ziels): neue/verschwundene Hosts, IPs,
+  offene Ports, CVEs, Technologien u. a., neue/behobene Findings, geänderte Schweregrade und die
+  Score-Änderung. Personen werden nur als Anzahl verglichen.
+- Der Tab **Änderungen** zeigt diesen Vergleich für jeden Scan, auch für manuelle. Die Basis lässt
+  sich dort frei wählen.
+- **Benachrichtigung per Webhook** (optional): `NOTIFY_WEBHOOK_URL` als Standard oder eine URL pro
+  Zeitplan. Modi: *bei Änderungen* (Standard), *nur bei neuen Findings*, *nach jedem Lauf*, *nie*.
+  Gesendet wird JSON mit `text` (Slack, Mattermost, Rocket.Chat) bzw. `content` (Discord) plus
+  strukturierten Feldern (`stats`, `new_hosts`, `new_findings`, …). Personenbezogene Entitäten
+  werden darin maskiert. Webhook-URLs gibt die API nur gekürzt aus.
+- **Aufbewahrung:** `RETENTION_DAYS` gilt auch bei Dauerbetrieb (Prüfung alle 6 Stunden). Ein
+  Intervall länger als die Aufbewahrungsfrist wird abgelehnt, weil sonst der Vorlauf zum Vergleich
+  fehlt. Gelöschte Zeitpläne lassen ihre Scans bis zum Ablauf der Frist stehen.
+- Scans, die beim Beenden der App noch liefen, werden beim nächsten Start als „error“ markiert.
+
 ## API
 
 | Methode | Pfad | |
@@ -156,5 +187,10 @@ async def test_mein_modul(web, store, module_ctx):
 | GET | `/api/scans/{id}` | Status, Zähler, Exposure-Übersicht |
 | GET | `/api/scans/{id}/findings` · `/entities` · `/graph` · `/logs` | Details |
 | GET | `/api/scans/{id}/export.json` · `/export.csv?what=findings\|entities` | Export |
+| GET | `/api/scans/{id}/diff?base=<id>` | Vergleich mit vorherigem Lauf (oder `base`) |
+| GET | `/api/scans/{id}/diff/payload` | Vorschau des Webhook-Inhalts |
+| GET · POST | `/api/schedules` | Zeitpläne auflisten / anlegen (wie Scan + `interval_hours`, `notify_on`, `webhook_url`, `run_now`, `name`, `enabled`) |
+| GET · PATCH · DELETE | `/api/schedules/{id}` | Details inkl. Laufhistorie / ändern / löschen |
+| POST | `/api/schedules/{id}/run` · `/test-webhook` | Sofort ausführen / Test-Nachricht senden |
 
 Interaktive Doku unter `/docs`.
