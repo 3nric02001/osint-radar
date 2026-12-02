@@ -37,13 +37,14 @@ class Http:
         )
         self._last: dict[str, float] = {}
         self._locks: dict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
+        self._sleep = asyncio.sleep  # in Tests austauschbar
 
     async def _throttle(self, host: str) -> None:
         interval = HOST_INTERVAL.get(host, DEFAULT_INTERVAL)
         async with self._locks[host]:
             wait = self._last.get(host, 0) + interval - time.monotonic()
             if wait > 0:
-                await asyncio.sleep(wait)
+                await self._sleep(wait)
             self._last[host] = time.monotonic()
 
     async def request(self, method: str, url: str, retries: int = 2, **kw) -> httpx.Response:
@@ -56,13 +57,13 @@ class Http:
                 if r.status_code in (429, 502, 503, 504) and attempt < retries:
                     retry_after = r.headers.get("retry-after", "")
                     delay = float(retry_after) if retry_after.isdigit() else 3 * (attempt + 1)
-                    await asyncio.sleep(min(delay, 30))
+                    await self._sleep(min(delay, 30))
                     continue
                 return r
             except (httpx.TimeoutException, httpx.TransportError) as e:
                 last_exc = e
                 if attempt < retries:
-                    await asyncio.sleep(2 * (attempt + 1))
+                    await self._sleep(2 * (attempt + 1))
         raise last_exc or RuntimeError(f"Request fehlgeschlagen: {url}")
 
     async def get(self, url: str, **kw) -> httpx.Response:

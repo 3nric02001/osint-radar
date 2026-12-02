@@ -52,12 +52,13 @@ class EmailSecurity(Module):
         elif len(spf) > 1:
             ctx.finding("medium", "Mehrere SPF-Records", "Ungültig nach RFC 7208 – SPF schlägt fehl.", category=cat)
         else:
-            s = spf[0].lower()
-            if "+all" in s:
+            terms = spf[0].lower().split()
+            # "all" ohne Qualifier ist gleichbedeutend mit "+all" (RFC 7208, 4.6.2)
+            if "+all" in terms or "all" in terms:
                 ctx.finding("high", "SPF erlaubt alle Absender (+all)", spf[0], category=cat)
-            elif "?all" in s:
+            elif "?all" in terms:
                 ctx.finding("medium", "SPF neutral (?all)", spf[0], category=cat)
-            elif "~all" in s:
+            elif "~all" in terms:
                 ctx.finding("info", "SPF Softfail (~all)", "In Kombination mit DMARC reject üblich.", category=cat)
 
         dmarc = [t for t in await txt(f"_dmarc.{d}") if t.lower().startswith("v=dmarc1")]
@@ -66,7 +67,8 @@ class EmailSecurity(Module):
             ctx.finding("high", "Kein DMARC-Record",
                         "Empfänger erhalten keine Richtlinie für gefälschte Mails mit Ihrer Domain.", category=cat)
         else:
-            tags = dict(p.strip().split("=", 1) for p in dmarc[0].split(";") if "=" in p)
+            tags = {k.strip().lower(): v.strip() for k, _, v in
+                    (p.partition("=") for p in dmarc[0].split(";") if "=" in p)}
             policy = tags.get("p", "").lower()
             res["dmarc_policy"] = policy
             if policy == "none":

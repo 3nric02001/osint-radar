@@ -12,6 +12,19 @@ RISKY_PORTS = {
 }
 
 
+def cpe_label(cpe: str) -> str:
+    """'cpe:/a:apache:http_server:2.4.41' oder 'cpe:2.3:a:apache:http_server:2.4.41:*…' → 'apache http_server 2.4.41'."""
+    parts = cpe.split(":")
+    if len(parts) > 2 and parts[1] == "2.3":
+        fields = parts[3:6]          # vendor, product, version
+    elif len(parts) > 2 and parts[1].startswith("/"):
+        fields = parts[2:5]          # CPE 2.2 (InternetDB): vendor, product, version
+    else:
+        return cpe
+    label = " ".join(x for x in fields if x and x not in ("*", "-"))
+    return label or cpe
+
+
 class Rdap(Module):
     name = "rdap"
     title = "RDAP / WHOIS"
@@ -101,8 +114,7 @@ class InternetDb(Module):
         for p in ports:
             ctx.emit("service", f"{ent.value}:{p}", {"port": p, "ip": ent.value}, rel="open_port")
         for cpe in j.get("cpes", []):
-            parts = cpe.split(":")
-            label = " ".join(x for x in parts[3:6] if x and x != "*") if len(parts) > 4 else cpe
+            label = cpe_label(cpe)
             ctx.emit("technology", label, {"cpe": cpe, "kind": "Dienst (CPE)"}, rel="runs")
         for h in j.get("hostnames", []):
             ctx.emit("hostname", h, rel="hostname_on_ip")

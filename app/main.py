@@ -4,6 +4,7 @@ Start:  uvicorn app.main:app --host 0.0.0.0 --port 8000
 """
 from __future__ import annotations
 
+import asyncio
 import csv
 import io
 import json
@@ -132,7 +133,11 @@ async def cancel_scan(scan_id: str):
 @app.delete("/api/scans/{scan_id}")
 async def delete_scan(scan_id: str):
     _scan_or_404(scan_id)
-    app.state.engine.cancel(scan_id)
+    task = app.state.engine.running.get(scan_id)
+    if task:
+        task.cancel()
+        # Abbruch abwarten, sonst schreibt der Scan danach noch Logs/Status zur gelöschten ID
+        await asyncio.wait({task}, timeout=10)
     _store().delete_scan(scan_id)
     return {"deleted": True}
 
