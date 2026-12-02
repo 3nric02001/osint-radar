@@ -1,0 +1,180 @@
+"""SQLite-Persistenz für Scans, Entitäten, Beziehungen, Findings und Logs."""
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+import threading
+import time
+
+from .models import Entity, Finding
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS scans (
+    id TEXT PRIMARY KEY, target TEXT, org TEXT, purpose TEXT, status TEXT,
+    created REAL, finished REAL, options TEXT
+);
+CREATE TABLE IF NOT EXISTS entities (
+    scan_id TEXT, id TEXT, type TEXT, value TEXT, data TEXT, source TEXT,
+    depth INTEGER, in_scope INTEGER, first_seen REAL,
+    PRIMARY KEY (scan_id, id)
+);
+CREATE TABLE IF NOT EXISTS relations (
+    scan_id TEXT, src TEXT, dst TEXT, label TEXT, source TEXT,
+    PRIMARY KEY (scan_id, src, dst, label)
+);
+CREATE TABLE IF NOT EXISTS findings (
+    scan_id TEXT, fid TEXT, severity TEXT, title TEXT, detail TEXT, module TEXT,
+    entity_id TEXT, category TEXT, PRIMARY KEY (scan_id, fid)
+);
+CREATE TABLE IF NOT EXISTS logs (
+    scan_id TEXT, seq INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL, level TEXT, module TEXT, msg TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_ent_type ON entities(scan_id, type);
+CREATE INDEX IF NOT EXISTS idx_logs ON logs(scan_id, seq);
+"""
+
+
+def _merge(old: dict, new: dict) -> dict:
+    out = dict(old)
+    for k, v in new.items():
+        if k in out and isinstance(out[k], list) and isinstance(v, list):
+            seen = {json.dumps(x, sort_keys=True) for x in out[k]}
+            out[k] = out[k] + [x for x in v if json.dumps(x, sort_keys=True) not in seen]
+        elif k in out and isinstance(out[k], dict) and isinstance(v, dict):
+            out[k] = _merge(out[k], v)
+        else:
+            out[k] = v
+    return out
+
+
+class Store:
+    def __init__(self, path: str):
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        self.conn = sqlite3.connect(path, check_same_thread=False)
+        self.conn.row_factory = sqlite3.Row
+        self.conn.execute("PRAGMA journal_mode=WAL")
+        self.lock = threading.Lock()
+        with self.lock:
+            self.conn.executescript(SCHEMA)
+
+    def _x(self, sql: str, args: tuple = ()):
+        with self.lock:
+            cur = self.conn.execute(sql, args)
+            self.conn.commit()
+            return cur
+
+    def _q(self, sql: str, args: tuple = ()) -> list[sqlite3.Row]:
+        with self.lock:
+            return self.conn.execute(sql, args).fetchall()
+
+    # ---- Scans --------------------------------------------------------------
+    def create_scan(self, scan_id: str, target: str, org: str, purpose: str, options: dict) -> None:
+        self._x(
+            "INSERT INTO scans VALUES (?,?,?,?,?,?,?,?)",
+            (scan_id, target, org, purpose, "queued", time.time(), None, json.dumps(options)),
+        )
+
+    def set_status(self, scan_id: str, status: str) -> None:
+        finished = time.time() if status in {"done", "cancelled", "error"} else None
+        self._x("UPDATE scans SET status=?, finished=COALESCE(?, finished) WHERE id=?", (status, finished, scan_id))
+
+    def get_scan(self, scan_id: str) -> dict | None:
+        rows = self._q("SELECT * FROM scans WHERE id=?", (scan_id,))
+        if not rows:
+            return None
+        d = dict(rows[0])
+        d["options"] = json.loads(d["options"] or "{}")
+        return d
+
+    def list_scans(self) -> list[dict]:
+        return [dict(r) for r in self._q(
+            "SELECT id, target, org, status, created, finished FROM scans ORDER BY created DESC")]
+
+    def delete_scan(self, scan_id: str) -> None:
+        for t in ("entities", "relations", "findings", "logs"):
+            self._x(f"DELETE FROM {t} WHERE scan_id=?", (scan_id,))
+        self._x("DELETE FROM scans WHERE id=?", (scan_id,))
+
+    def purge_older_than(self, days: int) -> int:
+        cutoff = time.time() - days * 86400
+        ids = [r["id"] for r in self._q("SELECT id FROM scans WHERE created < ?", (cutoff,))]
+        for i in ids:
+            self.delete_scan(i)
+        return len(ids)
+
+    # ---- Entitäten ----------------------------------------------------------
+    def upsert_entity(self, scan_id: str, e: Entity) -> bool:
+        """Legt eine Entität an oder führt Daten zusammen. Gibt True zurück, wenn neu."""
+        with self.lock:
+            row = self.conn.execute(
+                "SELECT data, depth, in_scope FROM entities WHERE scan_id=? AND id=?", (scan_id, e.id)
+            ).fetchone()
+            if row is None:
+                self.conn.execute(
+                    "INSERT INTO entities VALUES (?,?,?,?,?,?,?,?,?)",
+                    (scan_id, e.id, e.type, e.value, json.dumps(e.data), e.source, e.depth,
+                     int(e.in_scope), time.time()),
+                )
+                self.conn.commit()
+                return True
+            data = _merge(json.loads(row["data"] or "{}"), e.data) if e.data else json.loads(row["data"] or "{}")
+            self.conn.execute(
+                "UPDATE entities SET data=?, depth=MIN(depth, ?), in_scope=MAX(in_scope, ?) WHERE scan_id=? AND id=?",
+                (json.dumps(data), e.depth, int(e.in_scope), scan_id, e.id),
+            )
+            self.conn.commit()
+            return False
+
+    def update_entity_data(self, scan_id: str, entity_id: str, data: dict) -> None:
+        with self.lock:
+            row = self.conn.execute(
+                "SELECT data FROM entities WHERE scan_id=? AND id=?", (scan_id, entity_id)).fetchone()
+            if row is None:
+                return
+            merged = _merge(json.loads(row["data"] or "{}"), data)
+            self.conn.execute("UPDATE entities SET data=? WHERE scan_id=? AND id=?",
+                              (json.dumps(merged), scan_id, entity_id))
+            self.conn.commit()
+
+    def get_entities(self, scan_id: str, etype: str | None = None) -> list[dict]:
+        if etype:
+            rows = self._q("SELECT * FROM entities WHERE scan_id=? AND type=? ORDER BY value", (scan_id, etype))
+        else:
+            rows = self._q("SELECT * FROM entities WHERE scan_id=? ORDER BY type, value", (scan_id,))
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["data"] = json.loads(d["data"] or "{}")
+            d["in_scope"] = bool(d["in_scope"])
+            out.append(d)
+        return out
+
+    def count_entities(self, scan_id: str) -> dict[str, int]:
+        return {r["type"]: r["n"] for r in self._q(
+            "SELECT type, COUNT(*) n FROM entities WHERE scan_id=? GROUP BY type", (scan_id,))}
+
+    # ---- Beziehungen --------------------------------------------------------
+    def add_relation(self, scan_id: str, src: str, dst: str, label: str, source: str) -> None:
+        self._x("INSERT OR IGNORE INTO relations VALUES (?,?,?,?,?)", (scan_id, src, dst, label, source))
+
+    def get_relations(self, scan_id: str) -> list[dict]:
+        return [dict(r) for r in self._q("SELECT src, dst, label, source FROM relations WHERE scan_id=?", (scan_id,))]
+
+    # ---- Findings -----------------------------------------------------------
+    def add_finding(self, scan_id: str, f: Finding) -> None:
+        self._x("INSERT OR REPLACE INTO findings VALUES (?,?,?,?,?,?,?,?)",
+                (scan_id, f.fid, f.severity, f.title, f.detail, f.module, f.entity_id, f.category))
+
+    def get_findings(self, scan_id: str) -> list[dict]:
+        return [dict(r) for r in self._q("SELECT * FROM findings WHERE scan_id=?", (scan_id,))]
+
+    # ---- Logs ---------------------------------------------------------------
+    def add_log(self, scan_id: str, level: str, module: str, msg: str) -> None:
+        self._x("INSERT INTO logs (scan_id, ts, level, module, msg) VALUES (?,?,?,?,?)",
+                (scan_id, time.time(), level, module, msg[:2000]))
+
+    def get_logs(self, scan_id: str, since: int = 0, limit: int = 500) -> list[dict]:
+        return [dict(r) for r in self._q(
+            "SELECT seq, ts, level, module, msg FROM logs WHERE scan_id=? AND seq>? ORDER BY seq LIMIT ?",
+            (scan_id, since, limit))]

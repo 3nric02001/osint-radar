@@ -1,0 +1,126 @@
+"""Registrierung, Netzbetreiber und Dienste: RDAP, RIPEstat, Shodan InternetDB."""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+
+from ..core.module import Module
+
+RISKY_PORTS = {
+    21: "FTP", 23: "Telnet", 445: "SMB", 1433: "MS-SQL", 1521: "Oracle DB", 2375: "Docker-API (ungeschützt)",
+    3306: "MySQL", 3389: "RDP", 5432: "PostgreSQL", 5900: "VNC", 6379: "Redis", 9200: "Elasticsearch",
+    11211: "Memcached", 27017: "MongoDB", 161: "SNMP", 389: "LDAP", 5985: "WinRM", 5986: "WinRM",
+}
+
+
+class Rdap(Module):
+    name = "rdap"
+    title = "RDAP / WHOIS"
+    description = "Registrar, Registrierungs-/Ablaufdatum, DNSSEC, Status"
+    category = "Infrastruktur"
+    consumes = ("domain",)
+    notes = "Bei .de liefert DENIC bewusst nur Minimaldaten."
+
+    async def run(self, ent, ctx):
+        r = await ctx.http.get(f"https://rdap.org/domain/{ent.value}",
+                               headers={"Accept": "application/rdap+json"})
+        if r.status_code != 200:
+            ctx.log(f"RDAP HTTP {r.status_code}", "warn")
+            return
+        j = r.json()
+        events = {e.get("eventAction"): e.get("eventDate") for e in j.get("events", [])}
+        registrar = None
+        for e in j.get("entities", []):
+            if "registrar" in e.get("roles", []):
+                for item in (e.get("vcardArray") or [None, []])[1]:
+                    if item[0] == "fn":
+                        registrar = item[3]
+        info = {
+            "registrar": registrar,
+            "registered": events.get("registration"),
+            "expires": events.get("expiration"),
+            "last_changed": events.get("last changed"),
+            "status": j.get("status", []),
+            "nameservers": [n.get("ldhName", "").lower() for n in j.get("nameservers", [])],
+            "dnssec": (j.get("secureDNS") or {}).get("delegationSigned"),
+        }
+        ctx.update(ent, {"rdap": info})
+        if info["dnssec"] is False:
+            ctx.finding("low", "DNSSEC nicht aktiviert",
+                        "DNS-Antworten sind nicht signiert (Schutz gegen Cache-Poisoning fehlt).", category="DNS")
+        if info["expires"]:
+            try:
+                exp = datetime.fromisoformat(info["expires"].replace("Z", "+00:00"))
+                days = (exp - datetime.now(timezone.utc)).days
+                if days < 30:
+                    ctx.finding("high" if days < 7 else "medium", f"Domain läuft in {days} Tagen ab",
+                                "Verlängerung prüfen – abgelaufene Domains werden gezielt weiterregistriert.",
+                                category="DNS")
+            except ValueError:
+                pass
+
+
+class RipeStat(Module):
+    name = "ripestat"
+    title = "RIPEstat (ASN/Netzblock)"
+    description = "Zuordnung IP → Netzblock → AS/Betreiber (Hosting, Cloud, eigenes Netz)"
+    category = "Infrastruktur"
+    consumes = ("ip",)
+
+    async def run(self, ent, ctx):
+        j = await ctx.http.get_json("https://stat.ripe.net/data/prefix-overview/data.json",
+                                    params={"resource": ent.value, "sourceapp": "osint-radar"})
+        data = j.get("data", {})
+        prefix = data.get("resource")
+        asns = data.get("asns", [])
+        holder = asns[0]["holder"] if asns else None
+        ctx.update(ent, {"prefix": prefix, "asn": [f"AS{a['asn']}" for a in asns], "holder": holder})
+        if prefix:
+            nb = ctx.emit("netblock", prefix, {"holder": holder}, rel="in_netblock")
+            for a in asns:
+                ctx.emit("asn", str(a["asn"]), {"holder": a.get("holder")}, rel="announced_by", parent=nb)
+
+
+class InternetDb(Module):
+    name = "internetdb"
+    title = "Shodan InternetDB"
+    description = "Offene Ports, CPEs, bekannte CVEs, Tags je IP – ohne API-Key"
+    category = "Exposure"
+    consumes = ("ip",)
+    notes = "Laut Shodan kostenlos für nicht-kommerzielle Nutzung – für den Firmeneinsatz Lizenz klären."
+
+    async def run(self, ent, ctx):
+        if ":" in ent.value:  # InternetDB kennt nur IPv4
+            return
+        r = await ctx.http.get(f"https://internetdb.shodan.io/{ent.value}")
+        if r.status_code == 404:
+            return
+        r.raise_for_status()
+        j = r.json()
+        ports, vulns, tags = j.get("ports", []), j.get("vulns", []), j.get("tags", [])
+        ctx.update(ent, {"ports": ports, "vulns": vulns, "tags": tags, "cpes": j.get("cpes", [])})
+        for p in ports:
+            ctx.emit("service", f"{ent.value}:{p}", {"port": p, "ip": ent.value}, rel="open_port")
+        for cpe in j.get("cpes", []):
+            parts = cpe.split(":")
+            label = " ".join(x for x in parts[3:6] if x and x != "*") if len(parts) > 4 else cpe
+            ctx.emit("technology", label, {"cpe": cpe, "kind": "Dienst (CPE)"}, rel="runs")
+        for h in j.get("hostnames", []):
+            ctx.emit("hostname", h, rel="hostname_on_ip")
+        for cve in vulns[:50]:
+            ctx.emit("vulnerability", cve, {}, rel="potentially_affected")
+
+        risky = {p: RISKY_PORTS[p] for p in ports if p in RISKY_PORTS}
+        if risky:
+            sev = "high" if set(risky) & {23, 445, 3389, 2375, 6379, 9200, 27017, 11211, 5900} else "medium"
+            ctx.finding(sev, f"Kritische Dienste offen auf {ent.value}",
+                        ", ".join(f"{p}/{n}" for p, n in risky.items())
+                        + " – sollten nicht direkt aus dem Internet erreichbar sein.", category="Exposure")
+        if vulns:
+            ctx.finding("high", f"{len(vulns)} potenzielle CVEs auf {ent.value}",
+                        "Laut Shodan (versionsbasiert, nicht verifiziert): " + ", ".join(vulns[:10])
+                        + (" …" if len(vulns) > 10 else ""), category="Schwachstellen")
+        if "eol-product" in tags or "eol-os" in tags:
+            ctx.finding("medium", f"End-of-Life-Software auf {ent.value}",
+                        "Shodan markiert ein Produkt/Betriebssystem ohne Herstellersupport.", category="Schwachstellen")
+        if "self-signed" in tags:
+            ctx.finding("low", f"Selbstsigniertes Zertifikat auf {ent.value}", "", category="TLS")

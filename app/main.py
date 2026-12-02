@@ -1,0 +1,203 @@
+"""OSINT-Radar – Web-API und GUI.
+
+Start:  uvicorn app.main:app --host 0.0.0.0 --port 8000
+"""
+from __future__ import annotations
+
+import csv
+import io
+import json
+import logging
+import uuid
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from .config import settings
+from .core.engine import Engine
+from .core.http import Http
+from .core.models import ENTITY_TYPES
+from .core.registry import discover
+from .core.report import build_summary
+from .core.scope import normalize
+from .core.store import Store
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+log = logging.getLogger("osint")
+STATIC = Path(__file__).parent / "static"
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    app.state.store = Store(settings.db_path)
+    purged = app.state.store.purge_older_than(settings.retention_days)
+    if purged:
+        log.info("%d Scans älter als %d Tage gelöscht (Aufbewahrungsfrist)", purged, settings.retention_days)
+    app.state.http = Http(settings.user_agent, settings.http_timeout)
+    app.state.modules = discover()
+    app.state.engine = Engine(app.state.store, app.state.http, settings, app.state.modules)
+    log.info("%d Module geladen: %s", len(app.state.modules), ", ".join(app.state.modules))
+    yield
+    for t in list(app.state.engine.running.values()):
+        t.cancel()
+    await app.state.http.close()
+
+
+app = FastAPI(title="OSINT-Radar", version="0.1.0", lifespan=lifespan)
+app.mount("/static", StaticFiles(directory=STATIC), name="static")
+
+
+class ScanRequest(BaseModel):
+    target: str = Field(..., description="Root-Domain, z. B. firma.de")
+    org: str = Field("", description="Firmenname für Personen-/Social-Suche")
+    purpose: str = Field(..., min_length=5, description="Zweck/Auftrag (Dokumentation)")
+    authorized: bool = Field(..., description="Bestätigung der Berechtigung")
+    modules: list[str] = []
+    max_depth: int = Field(4, ge=1, le=6)
+
+
+def _store() -> Store:
+    return app.state.store
+
+
+def _scan_or_404(scan_id: str) -> dict:
+    scan = _store().get_scan(scan_id)
+    if not scan:
+        raise HTTPException(404, "Scan nicht gefunden")
+    return scan
+
+
+@app.get("/")
+async def index():
+    return FileResponse(STATIC / "index.html")
+
+
+@app.get("/api/meta")
+async def meta():
+    return {
+        "entity_types": ENTITY_TYPES,
+        "store_person_names": settings.store_person_names,
+        "retention_days": settings.retention_days,
+        "search_backend": "Brave" if settings.brave_api_key else ("SearXNG" if settings.searxng_url else None),
+    }
+
+
+@app.get("/api/modules")
+async def modules():
+    return [m.info(settings) for m in app.state.modules.values()]
+
+
+@app.post("/api/scans")
+async def create_scan(req: ScanRequest):
+    if not req.authorized:
+        raise HTTPException(400, "Bitte Berechtigung bestätigen.")
+    target = normalize("domain", req.target.replace("https://", "").replace("http://", "").split("/")[0])
+    if not target:
+        raise HTTPException(400, "Ungültige Domain")
+    available = {n for n, m in app.state.modules.items() if m.availability(settings)[0]}
+    chosen = [m for m in (req.modules or [n for n, m in app.state.modules.items() if m.default_enabled])
+              if m in available]
+    if not chosen:
+        raise HTTPException(400, "Keine verfügbaren Module ausgewählt")
+    scan_id = uuid.uuid4().hex[:12]
+    _store().create_scan(scan_id, target, req.org.strip(), req.purpose.strip(),
+                         {"modules": chosen, "max_depth": req.max_depth})
+    app.state.engine.start(scan_id, target, req.org.strip(), chosen, req.max_depth)
+    return {"id": scan_id, "target": target, "modules": chosen}
+
+
+@app.get("/api/scans")
+async def list_scans():
+    return _store().list_scans()
+
+
+@app.get("/api/scans/{scan_id}")
+async def get_scan(scan_id: str):
+    scan = _scan_or_404(scan_id)
+    scan["counts"] = _store().count_entities(scan_id)
+    scan["summary"] = build_summary(_store(), scan_id)
+    return scan
+
+
+@app.post("/api/scans/{scan_id}/cancel")
+async def cancel_scan(scan_id: str):
+    _scan_or_404(scan_id)
+    return {"cancelled": app.state.engine.cancel(scan_id)}
+
+
+@app.delete("/api/scans/{scan_id}")
+async def delete_scan(scan_id: str):
+    _scan_or_404(scan_id)
+    app.state.engine.cancel(scan_id)
+    _store().delete_scan(scan_id)
+    return {"deleted": True}
+
+
+@app.get("/api/scans/{scan_id}/entities")
+async def entities(scan_id: str, type: str | None = None):
+    _scan_or_404(scan_id)
+    return _store().get_entities(scan_id, type)
+
+
+@app.get("/api/scans/{scan_id}/findings")
+async def findings(scan_id: str):
+    _scan_or_404(scan_id)
+    return _store().get_findings(scan_id)
+
+
+@app.get("/api/scans/{scan_id}/logs")
+async def logs(scan_id: str, since: int = 0):
+    _scan_or_404(scan_id)
+    return _store().get_logs(scan_id, since)
+
+
+@app.get("/api/scans/{scan_id}/graph")
+async def graph(scan_id: str, limit: int = 1500, include_out_of_scope: bool = False):
+    _scan_or_404(scan_id)
+    ents = _store().get_entities(scan_id)
+    if not include_out_of_scope:
+        ents = [e for e in ents if e["in_scope"] or e["type"] in ("asn", "netblock", "technology")]
+    ents = ents[:limit]
+    ids = {e["id"] for e in ents}
+    edges = [r for r in _store().get_relations(scan_id) if r["src"] in ids and r["dst"] in ids]
+    return {
+        "nodes": [{"id": e["id"], "type": e["type"], "label": e["value"], "in_scope": e["in_scope"]} for e in ents],
+        "edges": [{"source": r["src"], "target": r["dst"], "label": r["label"]} for r in edges],
+    }
+
+
+@app.get("/api/scans/{scan_id}/export.json")
+async def export_json(scan_id: str):
+    scan = _scan_or_404(scan_id)
+    payload = {
+        "scan": scan,
+        "summary": build_summary(_store(), scan_id),
+        "entities": _store().get_entities(scan_id),
+        "relations": _store().get_relations(scan_id),
+        "findings": _store().get_findings(scan_id),
+    }
+    return JSONResponse(payload, headers={
+        "Content-Disposition": f'attachment; filename="osint-{scan["target"]}-{scan_id}.json"'})
+
+
+@app.get("/api/scans/{scan_id}/export.csv")
+async def export_csv(scan_id: str, what: str = "findings"):
+    scan = _scan_or_404(scan_id)
+    buf = io.StringIO()
+    w = csv.writer(buf, delimiter=";")
+    if what == "entities":
+        w.writerow(["typ", "wert", "im_scope", "quelle", "daten"])
+        for e in _store().get_entities(scan_id):
+            w.writerow([e["type"], e["value"], e["in_scope"], e["source"], json.dumps(e["data"], ensure_ascii=False)])
+    else:
+        w.writerow(["schweregrad", "kategorie", "titel", "details", "modul", "entitaet"])
+        for f in _store().get_findings(scan_id):
+            w.writerow([f["severity"], f["category"], f["title"], f["detail"], f["module"], f["entity_id"]])
+    buf.seek(0)
+    name = f'osint-{scan["target"]}-{what}.csv'
+    return StreamingResponse(iter(["﻿" + buf.getvalue()]), media_type="text/csv",
+                             headers={"Content-Disposition": f'attachment; filename="{name}"'})

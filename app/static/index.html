@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OSINT-Radar</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/vendor/cytoscape.min.js"></script>
+</head>
+<body>
+<aside class="sidebar">
+  <div class="brand">
+    <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="12" cy="12" r="5.5" fill="none" stroke="currentColor" stroke-width="1.2" opacity=".6"/><path d="M12 12 L19 6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="16.5" cy="8.5" r="1.4" fill="currentColor"/></svg>
+    <span>OSINT-Radar</span>
+  </div>
+  <button class="btn primary block" id="btn-new">+ Neuer Scan</button>
+  <div class="side-label">Scans</div>
+  <ul id="scan-list" class="scan-list"></ul>
+  <div class="side-foot" id="side-foot"></div>
+</aside>
+
+<main id="main">
+  <!-- Neuer Scan -->
+  <section id="view-new" class="view">
+    <h1>Neuer Scan</h1>
+    <p class="muted">Exposure-Analyse aus offenen Quellen – für eigene oder beauftragte Ziele.</p>
+    <form id="scan-form" class="card form">
+      <div class="grid2">
+        <label>Root-Domain<input name="target" placeholder="firma.de" required></label>
+        <label><span>Firmenname <span class="muted">(für Personen &amp; Social Media)</span></span><input name="org" placeholder="Muster GmbH"></label>
+      </div>
+      <label><span>Zweck / Auftrag <span class="muted">(wird mit dem Scan gespeichert)</span></span>
+        <input name="purpose" placeholder="z. B. Quartals-Exposure-Review, Ticket SEC-123" required minlength="5"></label>
+      <div class="grid2">
+        <label>Suchtiefe
+          <select name="max_depth"><option>2</option><option>3</option><option selected>4</option><option>5</option></select>
+        </label>
+        <div class="hint" id="privacy-hint"></div>
+      </div>
+      <div class="modules-head">
+        <span>Module</span>
+        <span class="links"><a href="#" data-sel="all">alle</a> · <a href="#" data-sel="passive">nur passiv</a> · <a href="#" data-sel="default">Standard</a></span>
+      </div>
+      <div id="module-groups"></div>
+      <label class="check"><input type="checkbox" name="authorized" required>
+        Ich bin berechtigt, dieses Ziel zu analysieren (eigene Organisation oder schriftlicher Auftrag), und die Verarbeitung ist datenschutzrechtlich abgestimmt.</label>
+      <div class="form-actions"><button class="btn primary" type="submit">Scan starten</button><span id="form-error" class="error"></span></div>
+    </form>
+  </section>
+
+  <!-- Scan-Ansicht -->
+  <section id="view-scan" class="view hidden">
+    <header class="scan-head">
+      <div>
+        <h1 id="scan-title"></h1>
+        <div class="muted" id="scan-sub"></div>
+      </div>
+      <div class="actions">
+        <span id="scan-status" class="status"></span>
+        <button class="btn" id="btn-cancel">Abbrechen</button>
+        <div class="dropdown">
+          <button class="btn" id="btn-export">Export ▾</button>
+          <div class="menu hidden" id="export-menu">
+            <a data-exp="json">Komplett (JSON)</a><a data-exp="findings">Findings (CSV)</a><a data-exp="entities">Assets (CSV)</a>
+          </div>
+        </div>
+        <button class="btn danger" id="btn-delete">Löschen</button>
+      </div>
+    </header>
+    <nav class="tabs" id="tabs">
+      <button data-tab="overview" class="active">Übersicht</button>
+      <button data-tab="findings">Findings <span class="pill" id="cnt-findings"></span></button>
+      <button data-tab="graph">Graph</button>
+      <button data-tab="assets">Assets <span class="pill" id="cnt-assets"></span></button>
+      <button data-tab="people">Personen & Social</button>
+      <button data-tab="log">Log</button>
+    </nav>
+
+    <div class="tab" id="tab-overview">
+      <div class="kpis" id="kpis"></div>
+      <div class="grid2">
+        <div class="card"><h3>Schweregrade</h3><div id="sev-bars"></div></div>
+        <div class="card"><h3>E-Mail-Sicherheit</h3><div id="mailsec"></div></div>
+      </div>
+      <div class="grid2">
+        <div class="card"><h3>Offene Ports (Top)</h3><div id="ports"></div></div>
+        <div class="card"><h3>Technologien & SaaS</h3><div id="techs" class="tags"></div></div>
+      </div>
+      <div class="card"><h3>Wichtigste Findings</h3><div id="top-findings"></div></div>
+    </div>
+
+    <div class="tab hidden" id="tab-findings">
+      <div class="toolbar">
+        <select id="f-sev"><option value="">Alle Schweregrade</option><option>critical</option><option>high</option><option>medium</option><option>low</option><option>info</option></select>
+        <select id="f-cat"><option value="">Alle Kategorien</option></select>
+        <input id="f-q" placeholder="Suchen …">
+      </div>
+      <div id="findings-list"></div>
+    </div>
+
+    <div class="tab hidden" id="tab-graph">
+      <div class="toolbar">
+        <label class="check inline"><input type="checkbox" id="g-oos"> Out-of-Scope anzeigen</label>
+        <select id="g-layout"><option value="cose">Kräfte-Layout</option><option value="concentric">Konzentrisch</option><option value="breadthfirst">Hierarchisch</option></select>
+        <button class="btn" id="g-fit">Einpassen</button>
+        <span class="muted" id="g-info"></span>
+      </div>
+      <div class="graph-wrap"><div id="cy"></div><div id="g-detail" class="g-detail hidden"></div></div>
+      <div id="g-legend" class="legend"></div>
+    </div>
+
+    <div class="tab hidden" id="tab-assets">
+      <div class="toolbar">
+        <select id="a-type"></select>
+        <label class="check inline"><input type="checkbox" id="a-oos"> Out-of-Scope anzeigen</label>
+        <input id="a-q" placeholder="Filtern …">
+      </div>
+      <table class="table"><thead><tr><th>Typ</th><th>Wert</th><th>Details</th><th>Quelle</th></tr></thead><tbody id="assets-body"></tbody></table>
+    </div>
+
+    <div class="tab hidden" id="tab-people">
+      <div class="note" id="people-note"></div>
+      <div class="grid2">
+        <div class="card"><h3>Rollenkategorien</h3><div id="roles"></div></div>
+        <div class="card"><h3>E-Mail</h3><div id="email-info"></div></div>
+      </div>
+      <div class="grid2">
+        <div class="card"><h3>Social-Media-Präsenz</h3><div id="socials"></div></div>
+        <div class="card"><h3>Impressum / Registerdaten</h3><div id="imprint"></div></div>
+      </div>
+      <div class="card"><h3>Personen</h3><table class="table"><thead><tr><th>Person</th><th>Kategorie</th><th>Rolle</th><th>Quelle</th></tr></thead><tbody id="people-body"></tbody></table></div>
+    </div>
+
+    <div class="tab hidden" id="tab-log"><pre id="log" class="log"></pre></div>
+  </section>
+</main>
+<script src="/static/app.js"></script>
+</body>
+</html>

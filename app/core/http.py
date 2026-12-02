@@ -1,0 +1,77 @@
+"""Gemeinsamer HTTP-Client mit Rate-Limit pro Host und einfachen Retries."""
+from __future__ import annotations
+
+import asyncio
+import time
+from collections import defaultdict
+from urllib.parse import urlparse
+
+import httpx
+
+# Mindestabstand zwischen zwei Requests pro Host (Sekunden) – schont freie APIs
+HOST_INTERVAL = {
+    "crt.sh": 3.0,
+    "api.certspotter.com": 2.0,
+    "web.archive.org": 2.0,
+    "api.hackertarget.com": 2.0,
+    "urlscan.io": 2.5,
+    "otx.alienvault.com": 1.0,
+    "api.github.com": 7.0,          # Code-Suche: max. 10 Anfragen/Minute
+    "internetdb.shodan.io": 0.3,
+    "stat.ripe.net": 0.3,
+    "rdap.org": 1.0,
+    "haveibeenpwned.com": 2.0,
+    "api.xposedornot.com": 2.0,
+    "api.search.brave.com": 1.1,
+}
+DEFAULT_INTERVAL = 0.2
+
+
+class Http:
+    def __init__(self, user_agent: str, timeout: float):
+        self.client = httpx.AsyncClient(
+            timeout=timeout,
+            headers={"User-Agent": user_agent, "Accept": "application/json, text/html;q=0.9, */*;q=0.8"},
+            follow_redirects=True,
+            limits=httpx.Limits(max_connections=50, max_keepalive_connections=20),
+        )
+        self._last: dict[str, float] = {}
+        self._locks: dict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
+
+    async def _throttle(self, host: str) -> None:
+        interval = HOST_INTERVAL.get(host, DEFAULT_INTERVAL)
+        async with self._locks[host]:
+            wait = self._last.get(host, 0) + interval - time.monotonic()
+            if wait > 0:
+                await asyncio.sleep(wait)
+            self._last[host] = time.monotonic()
+
+    async def request(self, method: str, url: str, retries: int = 2, **kw) -> httpx.Response:
+        host = urlparse(url).hostname or ""
+        last_exc: Exception | None = None
+        for attempt in range(retries + 1):
+            await self._throttle(host)
+            try:
+                r = await self.client.request(method, url, **kw)
+                if r.status_code in (429, 502, 503, 504) and attempt < retries:
+                    retry_after = r.headers.get("retry-after", "")
+                    delay = float(retry_after) if retry_after.isdigit() else 3 * (attempt + 1)
+                    await asyncio.sleep(min(delay, 30))
+                    continue
+                return r
+            except (httpx.TimeoutException, httpx.TransportError) as e:
+                last_exc = e
+                if attempt < retries:
+                    await asyncio.sleep(2 * (attempt + 1))
+        raise last_exc or RuntimeError(f"Request fehlgeschlagen: {url}")
+
+    async def get(self, url: str, **kw) -> httpx.Response:
+        return await self.request("GET", url, **kw)
+
+    async def get_json(self, url: str, **kw):
+        r = await self.get(url, **kw)
+        r.raise_for_status()
+        return r.json()
+
+    async def close(self) -> None:
+        await self.client.aclose()

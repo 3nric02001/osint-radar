@@ -1,0 +1,26 @@
+services:
+  radar:
+    build: .
+    container_name: osint-radar
+    env_file: .env
+    environment:
+      OSINT_DB: /srv/data/osint.db
+      SEARXNG_URL: http://searxng:8080
+    volumes:
+      - ./data:/srv/data
+      # optional: Provider-Keys für subfinder
+      # - ./subfinder:/home/radar/.config/subfinder
+    ports:
+      - "127.0.0.1:8000:8000"   # nur lokal; für LAN-Zugriff vor einen Reverse-Proxy mit Auth setzen
+    depends_on: [searxng]
+    restart: unless-stopped
+
+  searxng:
+    image: searxng/searxng:latest
+    container_name: osint-searxng
+    volumes:
+      - ./searxng:/etc/searxng:rw
+    environment:
+      SEARXNG_BASE_URL: http://searxng:8080/
+    # kein Port nach außen nötig – nur die App spricht mit SearXNG
+    restart: unless-stopped
