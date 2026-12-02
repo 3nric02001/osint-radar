@@ -15,6 +15,7 @@
   </div>
   <button class="btn primary block" id="btn-new">+ Neuer Scan</button>
   <button class="btn block" id="btn-schedules">Zeitpläne <span class="pill" id="cnt-schedules"></span></button>
+  <button class="btn block" id="btn-person">Personen-Check <span class="pill" id="cnt-person"></span></button>
   <div class="side-label">Scans</div>
   <ul id="scan-list" class="scan-list"></ul>
   <div class="side-foot" id="side-foot"></div>
@@ -39,10 +40,13 @@
         <div class="hint" id="privacy-hint"></div>
       </div>
       <div class="modules-head">
-        <span>Module</span>
-        <span class="links"><a href="#" data-sel="all">alle</a> · <a href="#" data-sel="passive">nur passiv</a> · <a href="#" data-sel="default">Standard</a></span>
+        <span>Was untersuchen? <span class="muted" id="mod-count"></span></span>
+        <span class="links"><a href="#" data-sel="all">alle</a> · <a href="#" data-sel="passive">nur passiv</a> · <a href="#" data-sel="default">Standard</a> · <a href="#" data-sel="none">keine</a></span>
       </div>
-      <div id="module-groups"></div>
+      <div class="cat-picker" id="cat-picker"></div>
+      <details class="mod-details" id="mod-details"><summary>Einzelne Module anpassen</summary>
+        <div id="module-groups"></div>
+      </details>
       <div class="recurring">
         <label class="check inline"><input type="checkbox" name="recurring" id="recurring"> Wiederkehrend ausführen und mit dem vorherigen Lauf vergleichen</label>
         <div class="grid3 hidden" id="recurring-opts">
@@ -66,6 +70,31 @@
     <h1>Zeitpläne</h1>
     <p class="muted">Wiederkehrende Scans laufen im App-Prozess. Nach jedem Lauf wird mit dem vorherigen Lauf desselben Zeitplans verglichen. Neue Zeitpläne legst du unter „Neuer Scan“ mit „Wiederkehrend ausführen“ an.</p>
     <div id="schedule-list"></div>
+  </section>
+
+  <!-- Personen-Check -->
+  <section id="view-person" class="view hidden">
+    <h1>Personen-Check</h1>
+    <p class="muted">Leak- und Exposure-Prüfung für eine einzelne Person – nur mit deren Einwilligung, z. B. als Selbstauskunft oder nach einem Vorfall.</p>
+    <div class="note warn-note" id="pc-rules"></div>
+    <form id="pc-form" class="card form">
+      <div class="grid3">
+        <label>E-Mail-Adresse<input name="email" type="email" placeholder="vorname.nachname@firma.de" required autocomplete="off"></label>
+        <label><span>Name <span class="muted">(optional)</span></span><input name="name" placeholder="Vorname Nachname" autocomplete="off"></label>
+        <label><span>Benutzername <span class="muted">(optional)</span></span><input name="username" placeholder="handle" autocomplete="off"></label>
+      </div>
+      <div class="grid2">
+        <label><span>Zweck <span class="muted">(ins Protokoll)</span></span><input name="purpose" placeholder="z. B. Selbstauskunft auf Wunsch, Incident INC-42" required minlength="5"></label>
+        <label><span>Einwilligungsnachweis <span class="muted">(ins Protokoll)</span></span><input name="consent_ref" placeholder="z. B. E-Mail vom 02.12.2026, Formular DS-7" required minlength="5"></label>
+      </div>
+      <div class="hint" id="pc-sources"></div>
+      <label class="check"><input type="checkbox" name="consent" required>
+        Die betroffene Person hat in diese Prüfung eingewilligt und kennt Zweck und Quellen. Ich prüfe keine Dritten ohne deren Wissen.</label>
+      <div class="form-actions"><button class="btn primary" type="submit">Check starten</button><span id="pc-error" class="error"></span></div>
+    </form>
+    <div id="pc-result" class="hidden"></div>
+    <div class="card"><h3>Aktuelle Checks dieser Sitzung</h3><div id="pc-list"></div></div>
+    <div class="card"><h3>Protokoll <span class="muted">(nur Metadaten)</span></h3><div id="pc-audit"></div></div>
   </section>
 
   <!-- Scan-Ansicht -->
@@ -154,6 +183,11 @@
 
     <div class="tab hidden" id="tab-people">
       <div class="note" id="people-note"></div>
+      <div class="toolbar">
+        <input id="p-q" placeholder="Person, Rolle oder E-Mail suchen …">
+        <select id="p-cat"><option value="">Alle Rollenkategorien</option></select>
+        <label class="check inline"><input type="checkbox" id="p-leaked"> nur E-Mails mit Leak-/Stealer-Treffer</label>
+      </div>
       <div class="grid2">
         <div class="card"><h3>Rollenkategorien</h3><div id="roles"></div></div>
         <div class="card"><h3>E-Mail</h3><div id="email-info"></div></div>
@@ -162,7 +196,8 @@
         <div class="card"><h3>Social-Media-Präsenz</h3><div id="socials"></div></div>
         <div class="card"><h3>Impressum / Registerdaten</h3><div id="imprint"></div></div>
       </div>
-      <div class="card"><h3>Personen</h3><table class="table"><thead><tr><th>Person</th><th>Kategorie</th><th>Rolle</th><th>Quelle</th></tr></thead><tbody id="people-body"></tbody></table></div>
+      <div class="card"><h3>Personen <span class="pill" id="cnt-people"></span></h3><table class="table"><thead><tr><th>Person</th><th>Kategorie</th><th>Rolle</th><th>Quelle</th></tr></thead><tbody id="people-body"></tbody></table></div>
+      <div class="card"><h3>E-Mail-Adressen <span class="pill" id="cnt-emails"></span></h3><table class="table"><thead><tr><th>Adresse</th><th>Leaks</th><th>Infostealer</th><th>Quelle</th></tr></thead><tbody id="emails-body"></tbody></table></div>
     </div>
 
     <div class="tab hidden" id="tab-changes">
@@ -175,5 +210,6 @@
 </main>
 <script src="/static/app.js"></script>
 <script src="/static/schedules.js"></script>
+<script src="/static/person_check.js"></script>
 </body>
 </html>

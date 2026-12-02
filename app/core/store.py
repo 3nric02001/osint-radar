@@ -32,6 +32,12 @@ CREATE TABLE IF NOT EXISTS findings (
 CREATE TABLE IF NOT EXISTS logs (
     scan_id TEXT, seq INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL, level TEXT, module TEXT, msg TEXT
 );
+-- Personen-Checks: nur Metadaten, nie Zielwerte im Klartext (target_hash = gesalzener HMAC)
+CREATE TABLE IF NOT EXISTS person_check_audit (
+    check_id TEXT PRIMARY KEY, ts REAL, user TEXT, purpose TEXT, consent_ref TEXT,
+    consent_confirmed INTEGER, target_hash TEXT, fields TEXT, status TEXT, hits INTEGER, sources TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_pc_audit ON person_check_audit(user, ts);
 CREATE INDEX IF NOT EXISTS idx_ent_type ON entities(scan_id, type);
 CREATE INDEX IF NOT EXISTS idx_logs ON logs(scan_id, seq);
 """
@@ -240,3 +246,35 @@ class Store:
         return [dict(r) for r in self._q(
             "SELECT seq, ts, level, module, msg FROM logs WHERE scan_id=? AND seq>? ORDER BY seq LIMIT ?",
             (scan_id, since, limit))]
+
+    # ---- Audit Personen-Check (nur Metadaten) -------------------------------------
+    def add_person_check_audit(self, *, check_id: str, user: str, purpose: str, consent_ref: str,
+                               target_hash: str, fields: list[str]) -> None:
+        self._x("INSERT INTO person_check_audit VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                (check_id, time.time(), user, purpose, consent_ref, 1, target_hash, json.dumps(fields),
+                 "running", 0, "[]"))
+
+    def finish_person_check_audit(self, check_id: str, status: str, hits: int, sources: list[str]) -> None:
+        self._x("UPDATE person_check_audit SET status=?, hits=?, sources=? WHERE check_id=?",
+                (status, hits, json.dumps(sources), check_id))
+
+    def count_person_checks(self, user: str, since: float) -> int:
+        return self._q("SELECT COUNT(*) n FROM person_check_audit WHERE user=? AND ts>=?", (user, since))[0]["n"]
+
+    def list_person_check_audit(self, user: str | None = None, limit: int = 200) -> list[dict]:
+        if user is None:
+            rows = self._q("SELECT * FROM person_check_audit ORDER BY ts DESC LIMIT ?", (limit,))
+        else:
+            rows = self._q("SELECT * FROM person_check_audit WHERE user=? ORDER BY ts DESC LIMIT ?", (user, limit))
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["fields"] = json.loads(d["fields"] or "[]")
+            d["sources"] = json.loads(d["sources"] or "[]")
+            d["consent_confirmed"] = bool(d["consent_confirmed"])
+            out.append(d)
+        return out
+
+    def purge_person_check_audit(self, days: int, now: float | None = None) -> int:
+        cutoff = (time.time() if now is None else now) - days * 86400
+        return self._x("DELETE FROM person_check_audit WHERE ts < ?", (cutoff,)).rowcount

@@ -286,3 +286,22 @@ tr.history > td { background: var(--bg); }
 #f-cat, #f-mod { max-width: 230px; }
 .f-detail .kv.sub { grid-template-columns: fit-content(230px) minmax(0, 1fr); }
 .f-detail .kv .v > .muted + .muted { margin-top: 4px; }
+/* ---------- Auswahl nach Kategorien ---------- */
+.cat-picker { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 6px; }
+.cat { display: flex; flex-direction: row; align-items: flex-start; gap: 9px; padding: 9px 11px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); cursor: pointer; }
+.cat:hover { border-color: var(--line2); }
+.cat:has(input:checked) { border-color: rgba(79, 143, 214, .45); background: var(--accent-bg); }
+.cat input { margin-top: 3px; flex-shrink: 0; }
+.cat.disabled { opacity: .5; cursor: not-allowed; }
+.cat .name { font-weight: 600; }
+.cat .cnt { font-size: 11.5px; color: var(--muted); font-weight: 400; font-variant-numeric: tabular-nums; }
+.cat .desc { font-size: 12px; color: var(--muted); font-weight: 400; }
+.mod-details > summary { cursor: pointer; color: var(--accent); font-size: 12.5px; margin-bottom: 4px; }
+.mod-details[open] > summary { margin-bottom: 8px; }
+
+/* ---------- Personen-Check ---------- */
+#view-person .form { margin-top: 12px; }
+#pc-rules { margin-top: 14px; }
+#view-person .grid3 { grid-template-columns: 1.3fr 1fr 1fr; }
+#pc-result { margin-top: 16px; }
+#pc-result .scan-head h3 { font-size: 14px; }
