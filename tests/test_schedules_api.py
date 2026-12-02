@@ -26,6 +26,7 @@ class Grow(Module):
 def client(tmp_path, monkeypatch):
     monkeypatch.setattr(app_settings, "db_path", str(tmp_path / "api.db"))
     monkeypatch.setattr(app_settings, "scheduler_enabled", False)
+    monkeypatch.setattr(app_settings, "auth_mode", "none")      # Anmeldung: siehe test_auth.py
     monkeypatch.setattr(app_settings, "notify_webhook_url", "")
     monkeypatch.setattr(app_settings, "github_token", "")
     Grow.runs = 0

@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Anmelden · OSINT-Radar</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="login-page">
+<main class="login-wrap">
+  <div class="brand">
+    <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="12" cy="12" r="5.5" fill="none" stroke="currentColor" stroke-width="1.2" opacity=".6"/><path d="M12 12 L19 6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="16.5" cy="8.5" r="1.4" fill="currentColor"/></svg>
+    <span>OSINT-Radar</span>
+  </div>
+  <form id="login-form" class="card form" autocomplete="on">
+    <h1>Anmelden</h1>
+    <div id="setup-hint" class="hint hidden">
+      Es ist noch kein Benutzer angelegt. Auf dem Server ausführen:<br>
+      <code>python -m app.cli user add &lt;name&gt;</code><br>
+      (Docker: <code>docker compose exec radar python -m app.cli user add &lt;name&gt;</code>)
+    </div>
+    <label>Benutzername<input name="username" autocomplete="username" required maxlength="64" autofocus></label>
+    <label>Passwort<input name="password" type="password" autocomplete="current-password" required maxlength="1024"></label>
+    <div class="form-actions"><button class="btn primary" type="submit">Anmelden</button><span id="login-error" class="error" role="alert"></span></div>
+  </form>
+</main>
+<script src="/static/login.js"></script>
+</body>
+</html>

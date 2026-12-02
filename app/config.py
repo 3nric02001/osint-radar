@@ -46,6 +46,20 @@ class Settings:
     store_person_names: bool = _bool("STORE_PERSON_NAMES", False)
     pseudonym_salt: str = os.getenv("PSEUDONYM_SALT", "bitte-in-.env-aendern")
 
+    # Anmeldung (GUI + API)
+    # local = eigene Benutzer (Standard) · proxy = vorgeschalteter Auth-Proxy liefert den Benutzer per
+    # Header · none = keine Anmeldung (nur sinnvoll bei Bind auf 127.0.0.1 oder Proxy mit eigener Auth)
+    auth_mode: str = os.getenv("AUTH_MODE", "local").strip().lower()
+    admin_user: str = os.getenv("OSINT_ADMIN_USER", "")
+    admin_password: str = os.getenv("OSINT_ADMIN_PASSWORD", "")
+    session_hours: float = float(os.getenv("SESSION_HOURS", "12"))
+    session_idle_minutes: float = float(os.getenv("SESSION_IDLE_MINUTES", "120"))
+    # auto = Secure-Flag, wenn die Anfrage per HTTPS kam (hinter Proxy: uvicorn --proxy-headers)
+    cookie_secure: str = os.getenv("COOKIE_SECURE", "auto").strip().lower()
+    login_max_failures: int = int(os.getenv("LOGIN_MAX_FAILURES", "5"))
+    login_window_minutes: float = float(os.getenv("LOGIN_WINDOW_MINUTES", "15"))
+    proxy_user_header: str = os.getenv("AUTH_PROXY_HEADER", "Remote-User")
+    trusted_proxies: str = os.getenv("AUTH_TRUSTED_PROXIES", "127.0.0.1/32,::1/128")
     # Wiederkehrende Scans
     scheduler_enabled: bool = _bool("SCHEDULER_ENABLED", True)
     scheduler_tick_seconds: float = float(os.getenv("SCHEDULER_TICK_SECONDS", "30"))

@@ -209,3 +209,10 @@ def root_data(store, root="example.de", scan_id="scan1") -> dict:
     return next(e["data"] for e in store.get_entities(scan_id, "domain") if e["value"] == root)
 
 
+
+
+@pytest.fixture(autouse=True)
+def fast_password_hashing(monkeypatch):
+    """scrypt mit kleinem N – gleiche Logik, aber Millisekunden statt ~50 ms pro Hash."""
+    from app.core import auth
+    monkeypatch.setattr(auth, "SCRYPT_N", 2**10)

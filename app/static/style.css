@@ -143,6 +143,15 @@ input:focus, select:focus { outline: 2px solid var(--accent-d); border-color: tr
 .log .warn { color: var(--medium); } .log .error { color: var(--high); }
 .empty { color: var(--muted); font-size: 13px; }
 
+/* Login */
+body.login-page { align-items: center; justify-content: center; }
+.login-wrap { flex: 0 1 380px; overflow: visible; padding: 24px 16px; }
+.login-wrap .brand { justify-content: center; margin-bottom: 8px; }
+.login-wrap .form { margin-top: 0; }
+.login-wrap code { font-family: var(--mono); font-size: 12px; }
+.side-user { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding-top: 8px; border-top: 1px solid var(--line); margin-top: 8px; }
+.side-user a { font-size: 12px; }
+
 /* Zeitpläne & Änderungen */
 .grid3 { display: grid; grid-template-columns: 1fr 1fr 2fr; gap: 16px; }
 @media (max-width: 1000px) { .grid3 { grid-template-columns: 1fr; } }
