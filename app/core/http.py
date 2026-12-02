@@ -74,5 +74,25 @@ class Http:
         r.raise_for_status()
         return r.json()
 
+    async def download(self, url: str, max_bytes: int, **kw) -> tuple[int, bytes | None]:
+        """Lädt eine Datei mit Größenlimit (Streaming). Liefert (Status, Inhalt).
+
+        Inhalt ist None bei Status != 200 oder wenn die Datei größer als max_bytes ist –
+        der Download wird dann sofort abgebrochen, statt die ganze Datei zu ziehen.
+        """
+        await self._throttle(urlparse(url).hostname or "")
+        async with self.client.stream("GET", url, **kw) as r:
+            if r.status_code != 200:
+                return r.status_code, None
+            length = r.headers.get("content-length", "")
+            if length.isdigit() and int(length) > max_bytes:
+                return 413, None
+            buf = bytearray()
+            async for chunk in r.aiter_bytes():
+                buf += chunk
+                if len(buf) > max_bytes:
+                    return 413, None
+            return 200, bytes(buf)
+
     async def close(self) -> None:
         await self.client.aclose()
