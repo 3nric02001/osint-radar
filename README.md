@@ -27,8 +27,53 @@ cp .env.example .env    # SEARXNG_URL auf eigene Instanz zeigen lassen
 uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-> Die GUI hat **keine eigene Anmeldung**. Für den Zugriff aus dem LAN gehört sie hinter einen
-> Reverse-Proxy mit Auth (z. B. Authelia, Authentik oder Basic-Auth in nginx/Traefik).
+Beim ersten Start einen Benutzer anlegen (siehe [Anmeldung](#anmeldung)):
+
+```bash
+docker compose exec radar python -m app.cli user add admin      # ohne Docker: python -m app.cli user add admin
+```
+
+## Anmeldung
+
+GUI und API sind standardmäßig (`AUTH_MODE=local`) nur nach Anmeldung erreichbar.
+
+- **Benutzer** liegen in derselben SQLite-Datei. Passwörter werden mit scrypt gehasht (mind. 12 Zeichen).
+  Den ersten Benutzer legst du per CLI an oder über `OSINT_ADMIN_USER`/`OSINT_ADMIN_PASSWORD` in der
+  `.env` (wird nur angelegt, solange es noch keinen Benutzer gibt – danach die Zeilen wieder entfernen).
+- **Browser:** Session-Cookie `HttpOnly`, `SameSite=Strict`, `Secure` bei HTTPS (`COOKIE_SECURE=auto`).
+  Gültig `SESSION_HOURS` (12 h), nach `SESSION_IDLE_MINUTES` (120) ohne Aktivität abgelaufen. In der
+  DB steht nur der SHA-256 des Tokens. Schreibende Anfragen brauchen zusätzlich das CSRF-Token
+  (Header `X-CSRF-Token`), und Anfragen mit fremdem `Origin` werden in jedem Modus abgewiesen.
+- **Login-Drossel:** nach `LOGIN_MAX_FAILURES` (5) Fehlversuchen pro IP bzw. Benutzername innerhalb von
+  `LOGIN_WINDOW_MINUTES` (15) antwortet der Login mit 429.
+- **API-Tokens** für Skripte und Automatisierung: `Authorization: Bearer osr_…`. Anlegen per CLI oder
+  im Browser über `POST /api/auth/tokens`. Das Token wird nur einmal angezeigt.
+- **Sicherheits-Header:** Content-Security-Policy ohne Inline-Skripte, `X-Frame-Options: DENY`,
+  `nosniff`, `Cache-Control: no-store` für die API.
+
+```bash
+python -m app.cli user add <name>            # Passwort wird abgefragt (oder --password-stdin)
+python -m app.cli user passwd <name>         # beendet alle Sessions des Benutzers
+python -m app.cli user del <name>            # inkl. Sessions und Tokens
+python -m app.cli user list
+python -m app.cli token add <name> --label "Nightly-Skript"
+python -m app.cli token list | token del <id>
+
+curl -H "Authorization: Bearer osr_…" http://127.0.0.1:8000/api/scans
+```
+
+**Zugriff aus dem LAN:** Die App selbst ist jetzt abgesichert, Passwort und Cookie gehen ohne TLS aber im
+Klartext über das Netz. Deshalb TLS davor setzen (Caddy, Traefik, nginx) und die App mit
+`--proxy-headers --forwarded-allow-ips=<Proxy-IP>` starten, damit HTTPS und Client-IP erkannt werden.
+Den Port in `docker-compose.yml` nur an die Adresse binden, über die der Proxy zugreift.
+
+**Andere Modi:**
+
+| `AUTH_MODE` | Wann |
+|---|---|
+| `local` | Standard. Eigene Benutzer wie oben. |
+| `proxy` | Authelia, Authentik, oauth2-proxy o. ä. authentifizieren bereits. Der Benutzername kommt aus `AUTH_PROXY_HEADER` (Standard `Remote-User`) und wird nur von Adressen in `AUTH_TRUSTED_PROXIES` akzeptiert. API-Tokens funktionieren zusätzlich. |
+| `none` | Keine Anmeldung, z. B. für rein lokale Nutzung auf 127.0.0.1. Beim Start wird gewarnt. |
 
 ## Datenpunkte und Quellen
 
@@ -96,6 +141,9 @@ app/
     search.py        SearXNG / Brave
     report.py        Verdichtung zur Exposure-Übersicht + Score
     module.py        Basisklasse
+    auth.py          Benutzer, Passwort-Hashing, Sessions, API-Tokens, Login-Drossel
+  web_auth.py        Auth-Middleware (Login, CSRF, Sicherheits-Header) + /api/auth/*
+  cli.py             Benutzer und API-Tokens verwalten
   modules/*.py       Plugins – werden automatisch geladen
   static/            GUI (Vanilla JS + Cytoscape, ohne Build-Schritt)
 ```
@@ -151,10 +199,15 @@ async def test_mein_modul(web, store, module_ctx):
 
 | Methode | Pfad | |
 |---|---|---|
+| POST | `/api/auth/login` · `/api/auth/logout` | Anmelden (`username`, `password`) / Abmelden |
+| GET | `/api/auth/me` | angemeldeter Benutzer + CSRF-Token |
+| POST | `/api/auth/password` | Passwort ändern (`current`, `new`) |
+| GET · POST · DELETE | `/api/auth/tokens` · `/api/auth/tokens/{id}` | eigene API-Tokens |
 | GET | `/api/modules` | verfügbare Module |
 | POST | `/api/scans` | Scan starten (`target`, `org`, `purpose`, `authorized`, `modules`, `max_depth`) |
 | GET | `/api/scans/{id}` | Status, Zähler, Exposure-Übersicht |
 | GET | `/api/scans/{id}/findings` · `/entities` · `/graph` · `/logs` | Details |
 | GET | `/api/scans/{id}/export.json` · `/export.csv?what=findings\|entities` | Export |
 
-Interaktive Doku unter `/docs`.
+Alle Endpunkte außer Login/Status brauchen eine Anmeldung (Session-Cookie + `X-CSRF-Token` bei
+schreibenden Anfragen, oder `Authorization: Bearer osr_…`). Interaktive Doku unter `/docs`.

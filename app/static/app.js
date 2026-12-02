@@ -2,8 +2,12 @@
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const auth = { user: null, via: null, csrf: null };
 const api = async (path, opts = {}) => {
-  const r = await fetch(path, { headers: { "Content-Type": "application/json" }, ...opts });
+  const headers = { "Content-Type": "application/json", ...(opts.headers || {}) };
+  if (auth.csrf && opts.method && opts.method !== "GET") headers["X-CSRF-Token"] = auth.csrf;
+  const r = await fetch(path, { ...opts, headers });
+  if (r.status === 401) { location.replace("/login"); throw new Error("Anmeldung erforderlich"); }
   if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText);
   return r.json();
 };
@@ -21,12 +25,16 @@ const state = { meta: null, modules: [], scanId: null, scan: null, logSeq: 0, ti
 
 /* ---------- Init ---------- */
 async function init() {
+  Object.assign(auth, await api("/api/auth/me"));
   [state.meta, state.modules] = await Promise.all([api("/api/meta"), api("/api/modules")]);
   renderModules();
   $("#privacy-hint").innerHTML = state.meta.store_person_names
     ? '<span class="warn">Klarnamen-Speicherung ist AKTIV</span> (STORE_PERSON_NAMES=true)'
     : "Personen werden pseudonymisiert gespeichert.";
-  $("#side-foot").innerHTML = `Suche: ${esc(state.meta.search_backend || "nicht konfiguriert")}<br>Aufbewahrung: ${state.meta.retention_days} Tage`;
+  $("#side-foot").innerHTML = `Suche: ${esc(state.meta.search_backend || "nicht konfiguriert")}<br>Aufbewahrung: ${state.meta.retention_days} Tage`
+    + (auth.via === "session" ? `<div class="side-user"><span>${esc(auth.user)}</span><a href="#" id="btn-logout">Abmelden</a></div>`
+      : auth.via === "proxy" ? `<div class="side-user"><span>${esc(auth.user)}</span></div>` : "");
+  if ($("#btn-logout")) $("#btn-logout").onclick = logout;
   $("#btn-new").onclick = () => showNew();
   $("#scan-form").onsubmit = startScan;
   $$("[data-sel]").forEach((a) => (a.onclick = (e) => { e.preventDefault(); selectModules(a.dataset.sel); }));
@@ -323,6 +331,11 @@ function exportScan(kind) {
   $("#export-menu").classList.add("hidden");
   const base = `/api/scans/${state.scanId}`;
   location.href = kind === "json" ? `${base}/export.json` : `${base}/export.csv?what=${kind}`;
+}
+async function logout(e) {
+  e?.preventDefault();
+  await api("/api/auth/logout", { method: "POST" }).catch(() => {});
+  location.replace("/login");
 }
 async function deleteScan() {
   if (!confirm(`Scan „${state.scan?.target}" inkl. aller Daten löschen?`)) return;

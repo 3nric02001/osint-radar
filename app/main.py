@@ -26,6 +26,7 @@ from .core.registry import discover
 from .core.report import build_summary
 from .core.scope import normalize
 from .core.store import Store
+from . import web_auth
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("osint")
@@ -35,6 +36,7 @@ STATIC = Path(__file__).parent / "static"
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     app.state.store = Store(settings.db_path)
+    web_auth.setup(app, STATIC)
     purged = app.state.store.purge_older_than(settings.retention_days)
     if purged:
         log.info("%d Scans älter als %d Tage gelöscht (Aufbewahrungsfrist)", purged, settings.retention_days)
@@ -46,10 +48,14 @@ async def lifespan(app: FastAPI):
     for t in list(app.state.engine.running.values()):
         t.cancel()
     await app.state.http.close()
+    web_auth.teardown(app)
 
 
 app = FastAPI(title="OSINT-Radar", version="0.1.0", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
+app.middleware("http")(web_auth.auth_middleware)
+app.include_router(web_auth.router)
+app.add_api_route("/login", web_auth.login_page, methods=["GET"], include_in_schema=False)
 
 
 class ScanRequest(BaseModel):

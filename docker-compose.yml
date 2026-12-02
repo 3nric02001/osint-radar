@@ -11,7 +11,7 @@ services:
       # optional: Provider-Keys für subfinder
       # - ./subfinder:/home/radar/.config/subfinder
     ports:
-      - "127.0.0.1:8000:8000"   # nur lokal; für LAN-Zugriff vor einen Reverse-Proxy mit Auth setzen
+      - "127.0.0.1:8000:8000"   # nur lokal; für LAN-Zugriff TLS-Proxy davor (Anmeldung macht die App selbst, siehe README)
     depends_on: [searxng]
     restart: unless-stopped
 
