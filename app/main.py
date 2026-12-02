@@ -22,14 +22,18 @@ from .core.engine import Engine
 from .core.http import Http
 from .core.launch import ScanRejected, launch_scan
 from .core.models import ENTITY_TYPES
+from .core.person_check import PersonCheckRunner
 from .core.registry import discover
 from .core.report import build_summary
 from .core.scheduler import Scheduler
 from .core.store import Store
 from . import web_auth
+from .person_check_api import router as person_check_router
 from .schedules_api import router as schedules_router
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+# httpx loggt jede URL auf INFO – darin stünden E-Mail-Adressen aus Leak-Abfragen im Klartext.
+logging.getLogger("httpx").setLevel(logging.WARNING)
 log = logging.getLogger("osint")
 STATIC = Path(__file__).parent / "static"
 
@@ -45,6 +49,10 @@ async def lifespan(app: FastAPI):
     if purged:
         log.info("%d Scans älter als %d Tage gelöscht (Aufbewahrungsfrist)", purged, settings.retention_days)
     app.state.http = Http(settings.user_agent, settings.http_timeout)
+    purged_audit = app.state.store.purge_person_check_audit(settings.audit_retention_days)
+    if purged_audit:
+        log.info("%d Audit-Einträge (Personen-Check) älter als %d Tage gelöscht", purged_audit,
+                 settings.audit_retention_days)
     app.state.modules = discover()
     app.state.engine = Engine(app.state.store, app.state.http, settings, app.state.modules)
     log.info("%d Module geladen: %s", len(app.state.modules), ", ".join(app.state.modules))
@@ -52,7 +60,9 @@ async def lifespan(app: FastAPI):
                                     tick_seconds=settings.scheduler_tick_seconds)
     if settings.scheduler_enabled:
         app.state.scheduler.start()
+    app.state.person_checks = PersonCheckRunner(app.state.store, app.state.http, settings)
     yield
+    app.state.person_checks.shutdown()
     await app.state.scheduler.stop()
     for t in list(app.state.engine.running.values()):
         t.cancel()
@@ -66,6 +76,7 @@ app.middleware("http")(web_auth.auth_middleware)
 app.include_router(web_auth.router)
 app.add_api_route("/login", web_auth.login_page, methods=["GET"], include_in_schema=False)
 app.include_router(schedules_router)
+app.include_router(person_check_router)
 
 
 class ScanRequest(BaseModel):

@@ -45,6 +45,7 @@ async function init() {
   $$("#export-menu a").forEach((a) => (a.onclick = () => exportScan(a.dataset.exp)));
   ["#f-sev", "#f-cat", "#f-q"].forEach((s) => ($(s).oninput = renderFindings));
   ["#a-type", "#a-oos", "#a-q"].forEach((s) => ($(s).oninput = renderAssets));
+  ["#p-q", "#p-cat", "#p-leaked"].forEach((s) => ($(s).oninput = renderPeopleTables));
   $("#g-oos").onchange = () => loadGraph(true);
   $("#g-layout").onchange = () => runLayout();
   $("#g-fit").onclick = () => state.cy && state.cy.fit(undefined, 30);
@@ -58,9 +59,37 @@ async function init() {
 }
 
 /* ---------- Module-Auswahl ---------- */
-function renderModules() {
+const CAT_DESC = {
+  "Subdomains": "Subdomains und Hosts aus CT-Logs, passiven DNS-Quellen und Bruteforce",
+  "Infrastruktur": "DNS, IP-Adressen, Netzblöcke, offene Ports und bekannte CVEs",
+  "Web": "Webserver, TLS-Zertifikate, Technologien und Archiv-URLs",
+  "E-Mail": "SPF, DMARC, DKIM, MTA-STS – Spoofing- und Phishing-Schutz",
+  "Exposure": "Typosquatting- und Lookalike-Domains",
+  "Leaks": "Datenlecks, geleakte Adressen und Code-Leaks",
+  "Darkweb": "Infostealer-Logs, Ransomware-Leak-Sites und Onion-Suchindizes",
+  "Organisation & Personen": "Impressum, Mitarbeitende (Rollen), Social Media, Adressen im Web",
+  "Threat Intel": "Bekannte Bedrohungsdaten zu Ihren Assets",
+};
+function moduleGroups() {
   const groups = {};
   state.modules.forEach((m) => (groups[m.category] ||= []).push(m));
+  return groups;
+}
+function renderModules() {
+  const groups = moduleGroups();
+  $("#cat-picker").innerHTML = Object.entries(groups).map(([cat, mods]) => {
+    const usable = mods.filter((m) => m.available).length;
+    return `<label class="cat ${usable ? "" : "disabled"}" title="${esc(mods.map((m) => m.title).join(" · "))}">
+      <input type="checkbox" data-cat="${esc(cat)}" ${usable ? "" : "disabled"}>
+      <span><span class="name">${esc(cat)}</span> <span class="cnt" data-cnt="${esc(cat)}"></span>
+        <div class="desc">${esc(CAT_DESC[cat] || "")}</div></span></label>`;
+  }).join("");
+  $$("[data-cat]").forEach((cb) => (cb.onchange = () => {
+    $$('input[name="mod"]').forEach((m) => {
+      if (!m.disabled && state.modules.find((x) => x.name === m.value)?.category === cb.dataset.cat) m.checked = cb.checked;
+    });
+    syncCategories();
+  }));
   $("#module-groups").innerHTML = Object.entries(groups).map(([cat, mods]) => `
     <div class="mod-group"><h4>${esc(cat)}</h4><div class="mod-grid">
     ${mods.map((m) => `
@@ -72,13 +101,30 @@ function renderModules() {
           <div class="desc">${esc(m.available ? m.description : m.unavailable_reason)}</div></span>
       </label>`).join("")}
     </div></div>`).join("");
+  $$('input[name="mod"]').forEach((cb) => (cb.onchange = syncCategories));
+  syncCategories();
+}
+function syncCategories() {
+  const boxes = $$('input[name="mod"]');
+  Object.keys(moduleGroups()).forEach((cat) => {
+    const mine = boxes.filter((b) => !b.disabled && state.modules.find((x) => x.name === b.value)?.category === cat);
+    const on = mine.filter((b) => b.checked).length;
+    const cb = $(`[data-cat="${CSS.escape(cat)}"]`);
+    if (!cb) return;
+    cb.checked = mine.length > 0 && on === mine.length;
+    cb.indeterminate = on > 0 && on < mine.length;
+    $(`[data-cnt="${CSS.escape(cat)}"]`).textContent = mine.length ? `${on}/${mine.length}` : "nicht verfügbar";
+  });
+  const total = boxes.filter((b) => !b.disabled).length, on = boxes.filter((b) => b.checked).length;
+  $("#mod-count").textContent = `· ${on} von ${total} Modulen`;
 }
 function selectModules(mode) {
   $$('input[name="mod"]').forEach((cb) => {
     if (cb.disabled) return;
     const m = state.modules.find((x) => x.name === cb.value);
-    cb.checked = mode === "all" ? true : mode === "passive" ? !m.active : m.default_enabled;
+    cb.checked = mode === "all" ? true : mode === "none" ? false : mode === "passive" ? !m.active : m.default_enabled;
   });
+  syncCategories();
 }
 
 /* ---------- Scan-Liste ---------- */
@@ -97,6 +143,7 @@ function showNew() {
   state.scanId = null;
   location.hash = "";
   $("#view-schedules").classList.add("hidden");
+  $("#view-person").classList.add("hidden");
   $("#view-new").classList.remove("hidden");
   $("#view-scan").classList.add("hidden");
   refreshList();
@@ -125,6 +172,7 @@ async function openScan(id) {
   $("#log").innerHTML = "";
   $("#view-new").classList.add("hidden");
   $("#view-schedules").classList.add("hidden");
+  $("#view-person").classList.add("hidden");
   $("#view-scan").classList.remove("hidden");
   if (state.cy) { state.cy.destroy(); state.cy = null; }
   $("#g-detail").classList.add("hidden");
@@ -304,10 +352,34 @@ function renderPeople() {
     <span class="k">USt-IdNr.</span><span class="v">${esc(imp.vat_id || "–")}</span>
     <span class="k">Telefon</span><span class="v">${esc((imp.phones || []).join(", ") || "–")}</span>
     <span class="k">Funktionspostfächer</span><span class="v">${esc((root.data.functional_mailboxes || []).join(", ") || "–")}</span></div>` : '<div class="empty">Keine Impressumsdaten</div>';
-  const people = state.entities.filter((e) => e.type === "person");
+  const cats = [...new Set(state.entities.filter((e) => e.type === "person").map((p) => p.data.role_category).filter(Boolean))].sort();
+  const sel = $("#p-cat"), cur = sel.value;
+  sel.innerHTML = '<option value="">Alle Rollenkategorien</option>' + cats.map((c) => `<option ${c === cur ? "selected" : ""}>${esc(c)}</option>`).join("");
+  renderPeopleTables();
+}
+/* Personensuche innerhalb des Scans: filtert Personen und E-Mail-Adressen dieses Scans. */
+function renderPeopleTables() {
+  const q = $("#p-q").value.trim().toLowerCase(), cat = $("#p-cat").value, leakedOnly = $("#p-leaked").checked;
+  const match = (...parts) => !q || parts.join(" ").toLowerCase().includes(q);
+  const people = state.entities.filter((e) => e.type === "person")
+    .filter((p) => (!cat || p.data.role_category === cat) && match(p.value, p.data.name, p.data.initials, p.data.role, p.data.role_category, p.data.platform));
+  $("#cnt-people").textContent = people.length;
   $("#people-body").innerHTML = people.map((p) => `<tr><td class="val">${esc(p.data.name || `${p.data.initials || ""} ${p.value}`)}</td>
     <td>${esc(p.data.role_category)}</td><td class="det">${esc(p.data.role || "")}</td><td class="muted">${esc(p.data.platform)}</td></tr>`).join("")
     || '<tr><td colspan="4" class="empty">Keine Personen</td></tr>';
+  const leaks = (e) => [...new Set([...(e.data.breaches || []), ...(e.data.leak_sources || [])])];
+  const stealer = (e) => e.data.infostealer?.hits || 0;
+  const emails = state.entities.filter((e) => e.type === "email" && e.in_scope)
+    .filter((e) => (!leakedOnly || leaks(e).length || stealer(e)) && match(e.value, leaks(e).join(" ")))
+    .sort((a, b) => (stealer(b) - stealer(a)) || (leaks(b).length - leaks(a).length));
+  $("#cnt-emails").textContent = emails.length;
+  $("#emails-body").innerHTML = emails.slice(0, 1000).map((e) => {
+    const l = leaks(e), st = stealer(e);
+    return `<tr><td class="val">${esc(e.value)}</td>
+      <td class="det">${l.length ? `<span class="bad">${l.length}</span> · ${esc(l.slice(0, 6).join(", "))}` : '<span class="muted">–</span>'}</td>
+      <td>${st ? `<span class="bad">${st} Gerät(e)</span>${e.data.infostealer.last ? ` <span class="muted">${esc(e.data.infostealer.last)}</span>` : ""}` : '<span class="muted">–</span>'}</td>
+      <td class="muted">${esc(e.data.found_on || e.source)}</td></tr>`;
+  }).join("") || '<tr><td colspan="4" class="empty">Keine Adressen</td></tr>';
 }
 
 /* ---------- Graph ---------- */
