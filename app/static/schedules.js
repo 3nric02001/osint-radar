@@ -43,6 +43,7 @@ async function showSchedules() {
   location.hash = "";
   $("#view-new").classList.add("hidden");
   $("#view-scan").classList.add("hidden");
+  $("#view-person").classList.add("hidden");
   $("#view-schedules").classList.remove("hidden");
   refreshList();
   await renderSchedules();

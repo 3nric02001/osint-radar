@@ -140,6 +140,37 @@ TLS-Anfragen wie bei einem Browserbesuch stellt. Alle anderen Module fragen nur 
 - Scans werden nach `RETENTION_DAYS` automatisch gelöscht. Zu jedem Scan wird der **Zweck**
   gespeichert, außerdem muss vor dem Start die **Berechtigung** bestätigt werden.
 
+### Auswahl im Domain-Scan
+
+Unter „Neuer Scan“ wählst du per Kategorie, was untersucht wird (Subdomains, Infrastruktur, Web,
+E-Mail, Exposure, Leaks, Darkweb, Organisation & Personen …). Einzelne Module lassen sich unter
+„Einzelne Module anpassen“ an- und abwählen. Im Reiter **Personen & Social** eines Scans gibt es eine
+Suche über Personen (Pseudonym, Rolle, Kategorie) und die gefundenen E-Mail-Adressen samt Leak- und
+Infostealer-Treffern – immer nur innerhalb des Scans deiner Domain.
+
+### Personen-Check (Einzelperson, nur mit Einwilligung)
+
+Für Selbstauskünfte oder nach einem Vorfall lässt sich eine einzelne Person **ohne Domain-Scan**
+prüfen (Seitenleiste → „Personen-Check“). Eingabe: E-Mail-Adresse, optional Name und Benutzername.
+
+- **Einwilligung ist Pflicht:** Checkbox „Person hat eingewilligt“ plus Einwilligungsnachweis und
+  Zweck. Ohne das startet nichts.
+- **Quellen:** XposedOrNot, LeakCheck, Hudson Rock (Infostealer), HIBP und Intelligence X nur mit
+  Key, dazu Erwähnungen im Suchindex (SearXNG/Brave, nur Titel/Link/Snippet). Social-Media-Profile
+  werden nicht abgerufen. Passwörter, Rechnernamen und IPs aus den Antworten werden verworfen.
+- **Kein Scan, kein Export:** Ergebnisse liegen nur im Arbeitsspeicher, sind nur für den anlegenden
+  Benutzer sichtbar und werden nach `PERSON_CHECK_TTL_MINUTES` (Standard 30) oder per „Verwerfen“
+  gelöscht, spätestens beim Neustart. Sie erscheinen nicht in der Scan-Liste, nicht in Zeitplänen,
+  Vergleichen oder Webhooks, und es gibt keinen JSON-/CSV-Export.
+- **Audit-Protokoll:** Gespeichert werden nur Benutzer, Zeitpunkt, Zweck, Einwilligungsnachweis,
+  welche Felder angegeben waren, Anzahl Treffer, genutzte Quellen und ein mit `PSEUDONYM_SALT`
+  gesalzener Hash der Eingaben – nie E-Mail, Name oder Benutzername im Klartext. Löschung nach
+  `AUDIT_RETENTION_DAYS`.
+- **Nur angemeldet:** Bei `AUTH_MODE=none` ist der Check gesperrt, außer
+  `PERSON_CHECK_ALLOW_NO_AUTH=true`. Höchstens `PERSON_CHECK_MAX_PER_HOUR` Checks pro Benutzer.
+- Die App setzt das Log-Level von `httpx` auf WARNING, damit abgefragte Adressen nicht in
+  Container-Logs landen.
+
 **Vor dem produktiven Einsatz:** Datenschutzbeauftragten und, falls vorhanden, Betriebsrat einbinden
 (§ 87 Abs. 1 Nr. 6 BetrVG), Eintrag im Verarbeitungsverzeichnis anlegen und die Rechtsgrundlage
 dokumentieren (meist Art. 6 Abs. 1 lit. f DSGVO).
@@ -317,6 +348,10 @@ Unter **Zeitpläne** lassen sich Zeitpläne pausieren, sofort ausführen, testen
 | GET · POST | `/api/schedules` | Zeitpläne auflisten / anlegen (wie Scan + `interval_hours`, `notify_on`, `webhook_url`, `run_now`, `name`, `enabled`) |
 | GET · PATCH · DELETE | `/api/schedules/{id}` | Details inkl. Laufhistorie / ändern / löschen |
 | POST | `/api/schedules/{id}/run` · `/test-webhook` | Sofort ausführen / Test-Nachricht senden |
+| GET | `/api/person-checks/config` | Personen-Check verfügbar? Aufbewahrung, Quellen |
+| GET · POST | `/api/person-checks` | eigene Checks dieser Sitzung / Check starten (`email`, `name`, `username`, `purpose`, `consent`, `consent_ref`) |
+| GET · DELETE | `/api/person-checks/{id}` | Ergebnis (nur im Speicher) / verwerfen |
+| GET | `/api/person-checks/audit` | eigenes Protokoll (nur Metadaten) |
 
 Alle Endpunkte außer Login/Status brauchen eine Anmeldung (Session-Cookie + `X-CSRF-Token` bei
 schreibenden Anfragen, oder `Authorization: Bearer osr_…`). Interaktive Doku unter `/docs`.

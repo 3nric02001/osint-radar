@@ -76,6 +76,15 @@ class Settings:
     # Standard-Webhook für Änderungsmeldungen (pro Zeitplan überschreibbar), leer = aus
     notify_webhook_url: str = os.getenv("NOTIFY_WEBHOOK_URL", "")
 
+    # Personen-Check (Einzelperson mit Einwilligung, Ergebnisse nur im Arbeitsspeicher)
+    person_check_enabled: bool = _bool("PERSON_CHECK_ENABLED", True)
+    person_check_ttl_minutes: float = float(os.getenv("PERSON_CHECK_TTL_MINUTES", "30"))
+    person_check_max_per_hour: int = int(os.getenv("PERSON_CHECK_MAX_PER_HOUR", "20"))
+    person_check_timeout: float = float(os.getenv("PERSON_CHECK_TIMEOUT", "180"))
+    # Bei AUTH_MODE=none gibt es keinen angemeldeten Benutzer → Personen-Check standardmäßig gesperrt
+    person_check_allow_no_auth: bool = _bool("PERSON_CHECK_ALLOW_NO_AUTH", False)
+    audit_retention_days: int = int(os.getenv("AUDIT_RETENTION_DAYS", "365"))
+
     # Engine
     max_entities: int = int(os.getenv("MAX_ENTITIES", "5000"))
     concurrency: int = int(os.getenv("CONCURRENCY", "8"))
