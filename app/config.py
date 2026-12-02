@@ -60,6 +60,11 @@ class Settings:
     login_window_minutes: float = float(os.getenv("LOGIN_WINDOW_MINUTES", "15"))
     proxy_user_header: str = os.getenv("AUTH_PROXY_HEADER", "Remote-User")
     trusted_proxies: str = os.getenv("AUTH_TRUSTED_PROXIES", "127.0.0.1/32,::1/128")
+    # Wiederkehrende Scans
+    scheduler_enabled: bool = _bool("SCHEDULER_ENABLED", True)
+    scheduler_tick_seconds: float = float(os.getenv("SCHEDULER_TICK_SECONDS", "30"))
+    # Standard-Webhook für Änderungsmeldungen (pro Zeitplan überschreibbar), leer = aus
+    notify_webhook_url: str = os.getenv("NOTIFY_WEBHOOK_URL", "")
 
     # Engine
     max_entities: int = int(os.getenv("MAX_ENTITIES", "5000"))

@@ -9,7 +9,6 @@ import csv
 import io
 import json
 import logging
-import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -21,12 +20,14 @@ from pydantic import BaseModel, Field
 from .config import settings
 from .core.engine import Engine
 from .core.http import Http
+from .core.launch import ScanRejected, launch_scan
 from .core.models import ENTITY_TYPES
 from .core.registry import discover
 from .core.report import build_summary
-from .core.scope import normalize
+from .core.scheduler import Scheduler
 from .core.store import Store
 from . import web_auth
+from .schedules_api import router as schedules_router
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("osint")
@@ -37,6 +38,9 @@ STATIC = Path(__file__).parent / "static"
 async def lifespan(app: FastAPI):
     app.state.store = Store(settings.db_path)
     web_auth.setup(app, STATIC)
+    stale = app.state.store.mark_interrupted()
+    if stale:
+        log.info("%d beim letzten Beenden unterbrochene Scans als Fehler markiert", stale)
     purged = app.state.store.purge_older_than(settings.retention_days)
     if purged:
         log.info("%d Scans älter als %d Tage gelöscht (Aufbewahrungsfrist)", purged, settings.retention_days)
@@ -44,7 +48,12 @@ async def lifespan(app: FastAPI):
     app.state.modules = discover()
     app.state.engine = Engine(app.state.store, app.state.http, settings, app.state.modules)
     log.info("%d Module geladen: %s", len(app.state.modules), ", ".join(app.state.modules))
+    app.state.scheduler = Scheduler(app.state.store, app.state.engine, settings, app.state.http,
+                                    tick_seconds=settings.scheduler_tick_seconds)
+    if settings.scheduler_enabled:
+        app.state.scheduler.start()
     yield
+    await app.state.scheduler.stop()
     for t in list(app.state.engine.running.values()):
         t.cancel()
     await app.state.http.close()
@@ -56,6 +65,7 @@ app.mount("/static", StaticFiles(directory=STATIC), name="static")
 app.middleware("http")(web_auth.auth_middleware)
 app.include_router(web_auth.router)
 app.add_api_route("/login", web_auth.login_page, methods=["GET"], include_in_schema=False)
+app.include_router(schedules_router)
 
 
 class ScanRequest(BaseModel):
@@ -102,19 +112,11 @@ async def modules():
 async def create_scan(req: ScanRequest):
     if not req.authorized:
         raise HTTPException(400, "Bitte Berechtigung bestätigen.")
-    target = normalize("domain", req.target.replace("https://", "").replace("http://", "").split("/")[0])
-    if not target:
-        raise HTTPException(400, "Ungültige Domain")
-    available = {n for n, m in app.state.modules.items() if m.availability(settings)[0]}
-    chosen = [m for m in (req.modules or [n for n, m in app.state.modules.items() if m.default_enabled])
-              if m in available]
-    if not chosen:
-        raise HTTPException(400, "Keine verfügbaren Module ausgewählt")
-    scan_id = uuid.uuid4().hex[:12]
-    _store().create_scan(scan_id, target, req.org.strip(), req.purpose.strip(),
-                         {"modules": chosen, "max_depth": req.max_depth})
-    app.state.engine.start(scan_id, target, req.org.strip(), chosen, req.max_depth)
-    return {"id": scan_id, "target": target, "modules": chosen}
+    try:
+        return launch_scan(_store(), app.state.engine, settings, target=req.target, org=req.org,
+                           purpose=req.purpose, modules=req.modules, max_depth=req.max_depth)
+    except ScanRejected as e:
+        raise HTTPException(400, str(e))
 
 
 @app.get("/api/scans")

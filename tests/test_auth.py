@@ -179,6 +179,7 @@ def test_invalid_mode_fails_startup(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("path", ["/api/scans", "/api/modules", "/api/meta", "/api/auth/me",
+                                  "/api/schedules", "/api/schedules/x", "/api/scans/x/diff",
                                   "/api/scans/x/export.json", "/openapi.json"])
 def test_api_requires_login(anon, path):
     r = anon.get(path)
@@ -223,6 +224,14 @@ def test_login_rate_limit(anon):
         assert login(anon, pw="falsch-falsch-falsch").status_code == 401
     r = login(anon)                                          # auch korrektes Passwort wird gesperrt
     assert r.status_code == 429 and int(r.headers["retry-after"]) > 0
+
+
+def test_schedule_writes_need_login_and_csrf(anon):
+    body = {"target": "example.de", "purpose": "Wöchentlicher Lauf", "authorized": True, "interval_hours": 24}
+    assert anon.post("/api/schedules", json=body).status_code == 401
+    assert anon.delete("/api/schedules/x").status_code == 401
+    assert login(anon).status_code == 200
+    assert anon.post("/api/schedules", json=body).status_code == 403          # ohne CSRF
 
 
 def test_csrf_required_for_session_writes(user):
