@@ -14,10 +14,10 @@ const api = async (path, opts = {}) => {
 const SEV = ["critical", "high", "medium", "low", "info"];
 const SEV_DE = { critical: "Kritisch", high: "Hoch", medium: "Mittel", low: "Niedrig", info: "Info" };
 const TYPE_COLORS = {
-  domain: "#3fb68b", hostname: "#4a9fd8", ip: "#b48ce0", asn: "#8b96a3", netblock: "#6c7785", service: "#e0a33a",
-  vulnerability: "#e5534b", certificate: "#5fb3b3", technology: "#c9a26b", url: "#7aa2c4", email: "#e07bb0",
-  email_candidate: "#a06a88", person: "#f08a5d", organization: "#ffffff", social_account: "#d0d06a",
-  breach: "#d63b6a", repository: "#9aa5b1", document: "#8fb98f", darkweb_mention: "#9b4dca",
+  domain: "#4f8fd6", hostname: "#5fa8b8", ip: "#8f86c9", asn: "#7d8792", netblock: "#5f6974", service: "#c99a3e",
+  vulnerability: "#d23f57", certificate: "#6fae8f", technology: "#a8926a", url: "#7b9cc0", email: "#c27a9e",
+  email_candidate: "#8f6a80", person: "#d0805a", organization: "#d8dde3", social_account: "#a9ad62",
+  breach: "#b8364c", repository: "#8a97a6", document: "#86a37a", darkweb_mention: "#9a6fc0",
 };
 
 const state = { meta: null, modules: [], scanId: null, scan: null, logSeq: 0, timer: null, cy: null,
@@ -86,7 +86,7 @@ async function refreshList() {
   const scans = await api("/api/scans");
   $("#scan-list").innerHTML = scans.length ? scans.map((s) => `
     <li data-id="${esc(s.id)}" class="${s.id === state.scanId ? "active" : ""}">
-      <div class="t"><span>${esc(s.target)}</span><span class="status ${esc(s.status)}" style="padding:0 6px;font-size:10px">${esc(s.status)}</span></div>
+      <div class="t"><span>${esc(s.target)}</span><span class="status ${esc(s.status)}">${esc(s.status)}</span></div>
       <div class="s">${esc(s.org || "–")} · ${new Date(s.created * 1000).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" })}</div>
     </li>`).join("") : '<li class="empty">Noch keine Scans</li>';
   $$("#scan-list li[data-id]").forEach((li) => (li.onclick = () => openScan(li.dataset.id)));
@@ -327,12 +327,14 @@ async function loadGraph(force) {
     container: $("#cy"), elements, wheelSensitivity: 0.25,
     style: [
       { selector: "node", style: { "background-color": (n) => TYPE_COLORS[n.data("type")] || "#888", label: "data(label)",
-        color: "#c9d1d9", "font-size": 9, "text-valign": "bottom", "text-margin-y": 3, width: 14, height: 14, "min-zoomed-font-size": 7 } },
-      { selector: 'node[type="domain"], node[type="organization"]', style: { width: 28, height: 28, "font-size": 12, "font-weight": 700 } },
+        color: "#9aa4af", "font-size": 9, "text-valign": "bottom", "text-margin-y": 3, width: 12, height: 12, "min-zoomed-font-size": 7,
+        "text-outline-color": "#161a1f", "text-outline-width": 2 } },
+      { selector: 'node[type="domain"], node[type="organization"]', style: { width: 24, height: 24, "font-size": 11.5, "font-weight": 600, color: "#e3e6ea" } },
       { selector: 'node[type="vulnerability"], node[type="breach"]', style: { shape: "diamond" } },
-      { selector: "node[?oos]", style: { opacity: 0.45 } },
-      { selector: "edge", style: { width: 1, "line-color": "#3a434d", "curve-style": "bezier", "target-arrow-shape": "triangle", "target-arrow-color": "#3a434d", "arrow-scale": 0.6 } },
-      { selector: ":selected", style: { "border-width": 3, "border-color": "#fff" } },
+      { selector: "node[?oos]", style: { opacity: 0.4 } },
+      { selector: "edge", style: { width: 1, "line-color": "#323a45", "curve-style": "bezier", "target-arrow-shape": "triangle", "target-arrow-color": "#323a45", "arrow-scale": 0.6 } },
+      { selector: "node:selected", style: { "border-width": 2, "border-color": "#e3e6ea" } },
+      { selector: "edge:selected", style: { "line-color": "#4f8fd6", "target-arrow-color": "#4f8fd6", width: 1.5 } },
     ],
   });
   state.cy.on("tap", "node", async (ev) => {
