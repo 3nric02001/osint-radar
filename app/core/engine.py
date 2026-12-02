@@ -4,7 +4,7 @@ from __future__ import annotations
 import asyncio
 import traceback
 
-from . import remediation
+from . import attribution, remediation
 from .http import Http
 from .models import SEVERITIES, Entity, Finding
 from .module import Module
@@ -150,6 +150,16 @@ class ScanRun:
                         t.add_done_callback(self.tasks.discard)
                 if self.tasks:
                     await asyncio.wait(set(self.tasks), return_when=asyncio.FIRST_COMPLETED)
+            # Personen-Zuordnung: Belege aller Quellen zusammenführen, bevor Korrelationsmodule (z. B.
+            # E-Mail-Schema) auf den Status zugreifen
+            if self.store.count_entities(self.scan_id).get("person"):
+                actx = ModuleContext(self, attribution.MODULE, None)
+                try:
+                    attribution.consolidate(actx)
+                    attribution.exposure_finding(actx)
+                except Exception as e:
+                    actx.log(f"Fehler bei der Personen-Zuordnung: {type(e).__name__}: {e}", "error")
+                    self.engine.debug(traceback.format_exc())
             # Korrelationsphase
             for mod in self.modules:
                 ctx = ModuleContext(self, mod, None)

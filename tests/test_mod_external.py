@@ -213,8 +213,10 @@ async def test_doc_metadata_pseudonymised(web, store, module_ctx, exif):
     args = exif.calls[0]
     assert args[:2] == ["exiftool", "-json"] and args[-1].endswith("/dokument.docx")
     (p,) = store.get_entities("scan1", "person")
-    assert p["value"].startswith("P-") and p["data"] == {
-        "role_category": "Sonstige", "platform": "Dokument-Metadaten", "initials": "EM"}
+    assert p["value"].startswith("P-") and p["data"]["initials"] == "EM" and "name" not in p["data"]
+    (ev,) = p["data"]["evidence"]
+    assert ev["kind"] == "doc_author" and ev["source"] == "Dokument-Metadaten" and ev["confidence"] == 40
+    assert ev["url"] == ent.value and ev["decision"] == "unconfirmed"
     doc = store.get_entities("scan1", "document")[0]["data"]
     meta = doc["meta"]
     assert doc["meta_status"] == "ok" and meta["ad_domains"] == ["CORP"] and meta["persons"] == 1

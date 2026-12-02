@@ -18,6 +18,7 @@ class PersonCheckRequest(BaseModel):
     email: str = Field(..., max_length=320, description="E-Mail-Adresse der Person")
     name: str = Field("", max_length=80, description="Optional: Vor- und Nachname")
     username: str = Field("", max_length=40, description="Optional: Benutzername/Handle")
+    org: str = Field("", max_length=120, description="Optional: Firma (für die Zuordnung von Fundstellen)")
     purpose: str = Field(..., min_length=5, max_length=300, description="Zweck")
     consent: bool = Field(..., description="Person hat eingewilligt")
     consent_ref: str = Field(..., min_length=5, max_length=300, description="Einwilligungsnachweis")
@@ -59,7 +60,7 @@ async def create(body: PersonCheckRequest, request: Request):
     owner = _owner(request)
     try:
         c = _runner(request).start(owner=owner, email=body.email, name=body.name, username=body.username,
-                                   purpose=body.purpose, consent=body.consent, consent_ref=body.consent_ref)
+                                   org=body.org, purpose=body.purpose, consent=body.consent, consent_ref=body.consent_ref)
     except CheckRejected as e:
         raise HTTPException(400, str(e)) from None
     return c.public(full=False)

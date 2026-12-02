@@ -1,0 +1,31 @@
+{
+  "org": "Muster AG",
+  "domain": "muster-ag.de",
+  "_comment": "Realistische (fiktive) Suchtreffer für site:linkedin.com/in bzw. site:xing.com/profile \"Muster AG\". truth=true: Person arbeitet aktuell bei der Muster AG. Enthält Namensvettern, Ex-Mitarbeitende, Firmen mit ähnlichem Namen, Ausbildungs- und Kundenbezüge.",
+  "results": [
+    {"truth": true,  "title": "Erika Mustermann – CFO – Muster AG | LinkedIn", "url": "https://de.linkedin.com/in/erika-mustermann-1a2b", "content": "Erfahrung: Muster AG · Ausbildung: Universität Hamburg · Ort: Hamburg · 500+ Kontakte auf LinkedIn."},
+    {"truth": true,  "title": "Max Beispiel - Head of IT - Muster AG | XING", "url": "https://www.xing.com/profile/Max_Beispiel", "content": "Max Beispiel, Head of IT bei Muster AG in Hamburg."},
+    {"truth": true,  "title": "Jonas Weber – Senior Consultant bei Muster AG | LinkedIn", "url": "https://de.linkedin.com/in/jonasweber", "content": "Experience: Muster AG · Location: Hamburg"},
+    {"truth": true,  "title": "Lena Hoffmann – Buchhaltung | LinkedIn", "url": "https://de.linkedin.com/in/lena-hoffmann-77", "content": "Erfahrung: Muster AG · Ort: Hamburg · 120 Kontakte"},
+    {"truth": true,  "title": "Dr. Jürgen Müller-Lüdenscheidt, MBA – Vorstand – Muster Aktiengesellschaft | LinkedIn", "url": "https://de.linkedin.com/in/jmlued", "content": "Vorstand Technik. Erfahrung: Muster AG"},
+    {"truth": true,  "title": "Sophie Wagner – Personalreferentin – Muster AG | LinkedIn", "url": "https://de.linkedin.com/in/sophie-wagner-hr", "content": "Erfahrung: Muster AG · Ausbildung: HAW Hamburg"},
+    {"truth": true,  "title": "Tim Becker – Systemadministrator – Muster AG | XING", "url": "https://www.xing.com/profile/Tim_Becker42", "content": "Linux, VMware, Netzwerk."},
+    {"truth": true,  "title": "Ali Yilmaz – DevOps Engineer at Muster AG | LinkedIn", "url": "https://de.linkedin.com/in/ali-yilmaz-devops", "content": "Experience: Muster AG · Education: TU Berlin · Location: Berlin"},
+    {"truth": true,  "title": "Nina Schulz – Assistenz der Geschäftsführung | LinkedIn", "url": "https://de.linkedin.com/in/nina-schulz-ag", "content": "Erfahrung: Muster AG · Ort: Hamburg"},
+    {"truth": true,  "title": "Petra Lang – Teamassistenz | LinkedIn", "url": "https://de.linkedin.com/in/petra-lang-ta", "content": "Kontakt: p.lang@muster-ag.de · Erfahrung: Muster AG"},
+
+    {"truth": false, "title": "Thomas Müller – Geschäftsführer – Muster Immobilien GmbH | LinkedIn", "url": "https://de.linkedin.com/in/thomas-mueller-immo", "content": "Erfahrung: Muster Immobilien GmbH · Ort: Kiel"},
+    {"truth": false, "title": "Anna Berg – Vertrieb – Muster GmbH | LinkedIn", "url": "https://de.linkedin.com/in/anna-berg-vertrieb", "content": "Erfahrung: Muster GmbH · Ort: Stuttgart"},
+    {"truth": false, "title": "Klaus Brandt – Sales Manager – Andere GmbH | LinkedIn", "url": "https://de.linkedin.com/in/klaus-brandt", "content": "Erfahrung: Andere GmbH · ehemals Muster AG (2012 bis 2018)"},
+    {"truth": false, "title": "Sabine Klein – Projektleiterin – Andere GmbH | LinkedIn", "url": "https://de.linkedin.com/in/sabine-klein-pl", "content": "Erfahrung: Andere GmbH · Ausbildung: Muster AG · Ort: Hamburg"},
+    {"truth": false, "title": "Paul Schmidt – Ex-CFO Muster AG – Interim-Manager | LinkedIn", "url": "https://de.linkedin.com/in/paul-schmidt-interim", "content": "Erfahrung: Schmidt Interim Management"},
+    {"truth": false, "title": "Frank Richter – Key Account Manager – Lieferant GmbH | LinkedIn", "url": "https://de.linkedin.com/in/frank-richter-kam", "content": "Erfahrung: Lieferant GmbH · Betreut Kunden wie die Muster AG und Beispiel SE."},
+    {"truth": false, "title": "Martin Muster – Lehrer – Gymnasium Altona | LinkedIn", "url": "https://de.linkedin.com/in/martin-muster", "content": "Erfahrung: Freie und Hansestadt Hamburg"},
+    {"truth": false, "title": "Julia Neumann – Werkstudentin – Muster Bau GmbH & Co. KG | XING", "url": "https://www.xing.com/profile/Julia_Neumann3", "content": "Muster Bau GmbH & Co. KG, Bremen"},
+    {"truth": false, "title": "Muster AG – Karriere | LinkedIn", "url": "https://de.linkedin.com/in/muster-ag-karriere", "content": "Offene Stellen bei der Muster AG"},
+    {"truth": false, "title": "Stefan Koch – Berater (vormals Muster AG) | LinkedIn", "url": "https://de.linkedin.com/in/stefan-koch-b", "content": "Selbstständiger Berater. Frühere Stationen: Muster AG, Beispiel SE"},
+    {"truth": false, "title": "Laura Fischer – Marketing – Mustermann & Söhne GmbH | LinkedIn", "url": "https://de.linkedin.com/in/laura-fischer-mkt", "content": "Erfahrung: Mustermann & Söhne GmbH"},
+    {"truth": false, "title": "Erika Mustermann – Lehrerin – Grundschule Kiel | LinkedIn", "url": "https://de.linkedin.com/in/erika-mustermann-kiel", "content": "Erfahrung: Land Schleswig-Holstein · Ort: Kiel"},
+    {"truth": false, "title": "David Ernst – Wirtschaftsprüfer – Prüfung AG | LinkedIn", "url": "https://de.linkedin.com/in/david-ernst-wp", "content": "Erfahrung: Prüfung AG · Prüfungsmandate u. a. Muster AG"}
+  ]
+}

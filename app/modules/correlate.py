@@ -5,6 +5,7 @@ import re
 import unicodedata
 from collections import Counter
 
+from ..core.attribution import is_confirmed
 from ..core.module import Module
 
 FUNCTIONAL = {"info", "kontakt", "contact", "office", "service", "support", "datenschutz", "privacy", "jobs",
@@ -56,7 +57,7 @@ class EmailPattern(Module):
         personal = [l for l in locals_ if l not in FUNCTIONAL]
         functional = sorted(set(locals_) - set(personal))
 
-        persons = [p for p in ctx.entities("person") if p["data"].get("name")]
+        persons = [p for p in ctx.entities("person") if p["data"].get("name") and is_confirmed(p)]
         votes: Counter = Counter()
         for p in persons:
             parts = [ascii_name(x) for x in p["data"]["name"].split() if not x.endswith(".")]

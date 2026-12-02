@@ -22,6 +22,7 @@ import uuid
 from dataclasses import dataclass, field
 from urllib.parse import urlparse
 
+from . import attribution as att
 from .search import SearchUnavailable, web_search
 
 log = logging.getLogger("osint.person_check")
@@ -67,6 +68,7 @@ class PersonCheck:
     email: str
     name: str
     username: str
+    org: str
     purpose: str
     created: float
     expires: float
@@ -74,7 +76,8 @@ class PersonCheck:
     sources: list[dict] = field(default_factory=list)    # {source, status, note}
     findings: list[dict] = field(default_factory=list)   # {severity, title, detail, source}
     breaches: list[dict] = field(default_factory=list)   # {name, date, source}
-    mentions: list[dict] = field(default_factory=list)   # {title, url, snippet, query}
+    # {title, url, snippet, query, social, confidence, verdict, reasons, flags}
+    mentions: list[dict] = field(default_factory=list)
     task: asyncio.Task | None = field(default=None, repr=False)
 
     def public(self, full: bool = True) -> dict:
@@ -82,7 +85,7 @@ class PersonCheck:
              "created": self.created, "expires": self.expires, "purpose": self.purpose,
              "hits": len(self.findings)}
         if full:
-            d.update({"email": self.email, "name": self.name, "username": self.username,
+            d.update({"email": self.email, "name": self.name, "username": self.username, "org": self.org,
                       "sources": self.sources, "findings": self.findings, "breaches": self.breaches,
                       "mentions": self.mentions})
         return d
@@ -133,7 +136,7 @@ class PersonCheckRunner:
         if c.task and not c.task.done():
             c.task.cancel()
         # Referenzen auf personenbezogene Daten sofort lösen
-        c.email = c.name = c.username = ""
+        c.email = c.name = c.username = c.org = ""
         c.findings.clear(), c.breaches.clear(), c.mentions.clear(), c.sources.clear()
         return True
 
@@ -152,7 +155,7 @@ class PersonCheckRunner:
 
     # ---- Start ----------------------------------------------------------------------
     def start(self, *, owner: str, email: str, name: str, username: str, purpose: str,
-              consent: bool, consent_ref: str) -> PersonCheck:
+              consent: bool, consent_ref: str, org: str = "") -> PersonCheck:
         if not consent:
             raise CheckRejected("Ohne bestätigte Einwilligung der Person ist kein Check möglich.")
         if len(consent_ref.strip()) < 5:
@@ -165,13 +168,14 @@ class PersonCheckRunner:
         if recent >= self.max_per_hour:
             raise CheckRejected(f"Limit erreicht: höchstens {self.max_per_hour} Personen-Checks pro Stunde.")
         now = time.time()
-        c = PersonCheck(uuid.uuid4().hex[:12], owner, email, name, username, purpose.strip()[:300],
+        org = " ".join(org.split())[:120]
+        c = PersonCheck(uuid.uuid4().hex[:12], owner, email, name, username, org, purpose.strip()[:300],
                         now, now + self.ttl)
         self.checks[c.id] = c
         self.store.add_person_check_audit(
             check_id=c.id, user=owner, purpose=c.purpose, consent_ref=consent_ref.strip()[:300],
             target_hash=target_hash(getattr(self.settings, "pseudonym_salt", ""), email, name, username),
-            fields=[k for k, v in (("email", email), ("name", name), ("username", username)) if v])
+            fields=[k for k, v in (("email", email), ("name", name), ("username", username), ("org", org)) if v])
         c.task = asyncio.create_task(self._run(c))
         return c
 
@@ -322,13 +326,19 @@ class PersonCheckRunner:
         """Suchindex-Erwähnungen"""
         if not (getattr(self.settings, "searxng_url", "") or getattr(self.settings, "brave_api_key", "")):
             return "skipped", "keine Suche konfiguriert"
+        org = att.org_for_email(c.email, c.org)
         queries = [(f'"{c.email}"', c.email)]
         if c.name:
+            if org and org.name:
+                queries.append((f'"{c.name}" "{org.name}"', c.name))
+            elif org and org.domain:
+                queries.append((f'"{c.name}" "{org.domain}"', c.name))
             queries.append((f'"{c.name}"', c.name))
         if c.username:
             queries.append((f'"{c.username}"', c.username))
         ctx = _SearchCtx(c, self.settings, self.http)
         seen: set[str] = set()
+        hi, _ = att.thresholds(self.settings)
         for q, term in queries:
             try:
                 results = await web_search(ctx, q)
@@ -341,14 +351,25 @@ class PersonCheckRunner:
                     continue
                 seen.add(url)
                 host = (urlparse(url).hostname or "").lower()
+                a = att.assess_mention(title=res.get("title") or "", snippet=res.get("snippet") or "", url=url,
+                                       email=c.email, name=c.name, username=c.username, org=org)
                 c.mentions.append({"title": (res.get("title") or "")[:200], "url": url,
                                    "snippet": (res.get("snippet") or "")[:300], "query": term,
-                                   "social": any(host == h or host.endswith("." + h) for h in SOCIAL_HOSTS)})
+                                   "social": any(host == h or host.endswith("." + h) for h in SOCIAL_HOSTS),
+                                   "confidence": a.confidence, "reasons": a.reasons, "flags": a.flags,
+                                   "verdict": "confirmed" if a.confidence >= hi else "unconfirmed"})
                 if len(c.mentions) >= 60:
                     break
+        c.mentions.sort(key=lambda m: -m["confidence"])
         email_hits = sum(1 for m in c.mentions if m["query"] == c.email)
         if email_hits:
             self._add(c, "low", f"Adresse auf {email_hits} öffentlich indexierten Seite(n)",
                       "Öffentlich genannte Adressen landen in Spam-/Phishing-Listen – Fundstellen prüfen und "
                       "ggf. Entfernung beantragen.", "Suchindex")
-        return "ok", f"{len(c.mentions)} Fundstellen"
+        likely = [m for m in c.mentions if m["verdict"] == "confirmed" and m["query"] != c.email]
+        if likely:
+            self._add(c, "info", f"{len(likely)} Fundstelle(n) mit belastbarem Bezug zur Person",
+                      "Name zusammen mit Adresse, Benutzername oder Firmenbezug im selben Treffer. "
+                      f"{len(c.mentions) - len(likely) - email_hits} weitere Treffer nur namensgleich "
+                      "(unbestätigt, mögliche Namensvettern).", "Suchindex")
+        return "ok", f"{len(c.mentions)} Fundstellen, {len([m for m in c.mentions if m['verdict'] == 'confirmed'])} belastbar"

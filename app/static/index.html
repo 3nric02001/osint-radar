@@ -78,10 +78,11 @@
     <p class="muted">Leak- und Exposure-Prüfung für eine einzelne Person – nur mit deren Einwilligung, z. B. als Selbstauskunft oder nach einem Vorfall.</p>
     <div class="note warn-note" id="pc-rules"></div>
     <form id="pc-form" class="card form">
-      <div class="grid3">
+      <div class="grid2">
         <label>E-Mail-Adresse<input name="email" type="email" placeholder="vorname.nachname@firma.de" required autocomplete="off"></label>
         <label><span>Name <span class="muted">(optional)</span></span><input name="name" placeholder="Vorname Nachname" autocomplete="off"></label>
         <label><span>Benutzername <span class="muted">(optional)</span></span><input name="username" placeholder="handle" autocomplete="off"></label>
+        <label><span>Firma <span class="muted">(optional, für die Zuordnung von Fundstellen)</span></span><input name="org" placeholder="z. B. Muster AG – sonst Domain der Adresse" autocomplete="off"></label>
       </div>
       <div class="grid2">
         <label><span>Zweck <span class="muted">(ins Protokoll)</span></span><input name="purpose" placeholder="z. B. Selbstauskunft auf Wunsch, Incident INC-42" required minlength="5"></label>
@@ -186,6 +187,7 @@
       <div class="toolbar">
         <input id="p-q" placeholder="Person, Rolle oder E-Mail suchen …">
         <select id="p-cat"><option value="">Alle Rollenkategorien</option></select>
+        <select id="p-status" aria-label="Zuordnung"><option value="">Alle Zuordnungen</option><option value="confirmed">Nur zugeordnet</option><option value="unconfirmed">Nur unbestätigt</option></select>
         <label class="check inline"><input type="checkbox" id="p-leaked"> nur E-Mails mit Leak-/Stealer-Treffer</label>
       </div>
       <div class="grid2">
@@ -196,7 +198,12 @@
         <div class="card"><h3>Social-Media-Präsenz</h3><div id="socials"></div></div>
         <div class="card"><h3>Impressum / Registerdaten</h3><div id="imprint"></div></div>
       </div>
-      <div class="card"><h3>Personen <span class="pill" id="cnt-people"></span></h3><table class="table"><thead><tr><th>Person</th><th>Kategorie</th><th>Rolle</th><th>Quelle</th></tr></thead><tbody id="people-body"></tbody></table></div>
+      <div class="card"><h3>Personen <span class="pill" id="cnt-people"></span><span class="muted p-thresh" id="p-thresh"></span></h3>
+        <div class="p-split">
+          <div class="p-list-wrap"><table class="table p-table"><thead><tr><th>Person</th><th>Rolle</th><th>Zuordnung</th><th>Quellen</th></tr></thead><tbody id="people-body"></tbody></table></div>
+          <aside id="person-detail" class="f-detail p-detail" aria-live="polite"></aside>
+        </div>
+      </div>
       <div class="card"><h3>E-Mail-Adressen <span class="pill" id="cnt-emails"></span></h3><table class="table"><thead><tr><th>Adresse</th><th>Leaks</th><th>Infostealer</th><th>Quelle</th></tr></thead><tbody id="emails-body"></tbody></table></div>
     </div>
 

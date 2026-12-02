@@ -77,6 +77,10 @@ class Settings:
     notify_webhook_url: str = os.getenv("NOTIFY_WEBHOOK_URL", "")
 
     # Personen-Check (Einzelperson mit Einwilligung, Ergebnisse nur im Arbeitsspeicher)
+    # Personen-Zuordnung: ab dieser Konfidenz (0–100) gilt eine Person als der Organisation zugeordnet,
+    # darunter als „unbestätigt“; Treffer unter PERSON_DISCARD_BELOW werden verworfen (nur gezählt)
+    person_min_confidence: int = int(os.getenv("PERSON_MIN_CONFIDENCE", "60"))
+    person_discard_below: int = int(os.getenv("PERSON_DISCARD_BELOW", "25"))
     person_check_enabled: bool = _bool("PERSON_CHECK_ENABLED", True)
     person_check_ttl_minutes: float = float(os.getenv("PERSON_CHECK_TTL_MINUTES", "30"))
     person_check_max_per_hour: int = int(os.getenv("PERSON_CHECK_MAX_PER_HOUR", "20"))

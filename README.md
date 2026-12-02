@@ -137,6 +137,26 @@ TLS-Anfragen wie bei einem Browserbesuch stellt. Alle anderen Module fragen nur 
   (Software, Firma, Datum, interne Servernamen). Dokumente fremder Hosts werden nicht geladen.
 - **theHarvester** liefert teils Personenlisten (LinkedIn/Twitter). Die werden verworfen; Personen
   kommen ausschließlich aus dem pseudonymisierenden people-Modul.
+- **Zuordnung mit Konfidenz statt Stichwort-Treffer:** Ein Suchtreffer zählt nur, wenn der
+  Firmenname belastbar im Arbeitgeber-Kontext steht (Profiltitel „Name – Rolle – Firma“, „Rolle bei
+  Firma“, Snippet-Feld „Erfahrung:“). Firmennamen werden normalisiert (Rechtsformen, Umlaute,
+  `&`/„und“, Domain-Label). Abzüge gibt es für Firmen mit ähnlichem Namen („Muster Immobilien GmbH“
+  statt „Muster AG“), Hinweise auf frühere Tätigkeit („ehemals“, „bis 2019“), einen anderen aktuellen
+  Arbeitgeber, reine Ausbildungs- oder Kundenbezüge und namensgleiche Profile ohne Firmenbezug.
+  Jede Person bekommt eine Konfidenz (0–100) mit Gründen und Punkten. Ab `PERSON_MIN_CONFIDENCE`
+  (Standard 60) gilt sie als zugeordnet, darunter als **unbestätigt** (zählt nicht in Score,
+  Rollenstatistik und E-Mail-Schema), unter `PERSON_DISCARD_BELOW` (25) wird der Treffer verworfen
+  und nur gezählt.
+- **Zusammenführung über Quellen:** Belege aus Suchindex (LinkedIn/XING), Impressum und
+  Dokument-Metadaten werden über den normalisierten Namen (ohne Titel/Zweitnamen, Umlaut-Varianten)
+  zu einer pseudonymen Person zusammengeführt. Unabhängige Quellen und Firmenadressen, die zum Namen
+  passen (z. B. `vorname.nachname@`), erhöhen die Konfidenz. Der Abgleich läuft über gesalzene Hashes,
+  ohne Klarnamen zu speichern.
+- **Evidenz je Person:** Quelle, Fundstelle (Seite bzw. Suchanfrage), Titel und Auszug, Arbeitgeber
+  laut Treffer, Fundzeitpunkt, Modul und die Bewertung. Ohne `STORE_PERSON_NAMES` sind Namen in Titel
+  und Auszug durch Initialen ersetzt und Profil-URLs (enthalten den Namen) werden nicht gespeichert;
+  die Suchanfrage reicht, um den Fund nachzuvollziehen. Verknüpfte Firmenadressen erscheinen nur
+  maskiert (`e***@firma.de`).
 - Scans werden nach `RETENTION_DAYS` automatisch gelöscht. Zu jedem Scan wird der **Zweck**
   gespeichert, außerdem muss vor dem Start die **Berechtigung** bestätigt werden.
 
@@ -151,13 +171,18 @@ Infostealer-Treffern – immer nur innerhalb des Scans deiner Domain.
 ### Personen-Check (Einzelperson, nur mit Einwilligung)
 
 Für Selbstauskünfte oder nach einem Vorfall lässt sich eine einzelne Person **ohne Domain-Scan**
-prüfen (Seitenleiste → „Personen-Check“). Eingabe: E-Mail-Adresse, optional Name und Benutzername.
+prüfen (Seitenleiste → „Personen-Check“). Eingabe: E-Mail-Adresse, optional Name, Benutzername und Firma.
 
 - **Einwilligung ist Pflicht:** Checkbox „Person hat eingewilligt“ plus Einwilligungsnachweis und
   Zweck. Ohne das startet nichts.
 - **Quellen:** XposedOrNot, LeakCheck, Hudson Rock (Infostealer), HIBP und Intelligence X nur mit
   Key, dazu Erwähnungen im Suchindex (SearXNG/Brave, nur Titel/Link/Snippet). Social-Media-Profile
   werden nicht abgerufen. Passwörter, Rechnernamen und IPs aus den Antworten werden verworfen.
+- **Zuordnung der Fundstellen:** Dieselbe Bewertung wie im Scan. Ein Name allein ergibt nur
+  „unbestätigt“ (Namensvetter möglich). Belastbar wird ein Treffer durch die Adresse, einen
+  eindeutigen Benutzernamen oder den Firmenbezug (angegebene Firma bzw. Domain der Adresse, Freemail
+  zählt nicht). Profile mit anderem Arbeitgeber werden abgewertet. Je Fundstelle sind Konfidenz und
+  Gründe sichtbar.
 - **Kein Scan, kein Export:** Ergebnisse liegen nur im Arbeitsspeicher, sind nur für den anlegenden
   Benutzer sichtbar und werden nach `PERSON_CHECK_TTL_MINUTES` (Standard 30) oder per „Verwerfen“
   gelöscht, spätestens beim Neustart. Sie erscheinen nicht in der Scan-Liste, nicht in Zeitplänen,
@@ -363,6 +388,7 @@ Unter **Zeitpläne** lassen sich Zeitpläne pausieren, sofort ausführen, testen
 | POST | `/api/scans` | Scan starten (`target`, `org`, `purpose`, `authorized`, `modules`, `max_depth`) |
 | GET | `/api/scans/{id}` | Status, Zähler, Exposure-Übersicht |
 | GET | `/api/scans/{id}/findings` · `/entities` · `/graph` · `/logs` | Details |
+| GET | `/api/scans/{id}/people/{pid}` | Eine Person mit Konfidenz, Gründen, allen Belegen und verknüpften (maskierten) Firmenadressen |
 | GET | `/api/scans/{id}/findings/{fid}` | Ein Finding mit Evidenz, Empfehlung, Referenzen, Asset, verknüpften Assets und Verlauf |
 | GET | `/api/scans/{id}/export.json` · `/export.csv?what=findings\|entities` | Export |
 | GET | `/api/scans/{id}/diff?base=<id>` | Vergleich mit vorherigem Lauf (oder `base`) |

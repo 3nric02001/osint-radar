@@ -23,7 +23,8 @@ from .core.engine import Engine
 from .core.http import Http
 from .core.launch import ScanRejected, launch_scan
 from .core.models import ENTITY_TYPES
-from .core.person_check import PersonCheckRunner
+from .core import attribution
+from .core.person_check import PersonCheckRunner, mask_email
 from .core.registry import discover
 from .core.report import build_summary
 from .core.scheduler import Scheduler
@@ -184,7 +185,8 @@ async def finding_detail(scan_id: str, fid: str):
     f = store.get_finding(scan_id, fid)
     if not f:
         raise HTTPException(404, "Finding nicht gefunden")
-    mod = app.state.modules.get(f["module"])
+    mod = app.state.modules.get(f["module"]) or (attribution.MODULE if f["module"] == attribution.MODULE.name
+                                                  else None)
     history = [dict(r) for r in store._q(
         "SELECT s.id, s.created, s.status, f.severity FROM scans s "
         "LEFT JOIN findings f ON f.scan_id=s.id AND f.fid=? "
@@ -203,6 +205,32 @@ async def finding_detail(scan_id: str, fid: str):
         "history": [{"scan_id": h["id"], "created": h["created"], "present": h["severity"] is not None,
                      "severity": h["severity"]} for h in history],
     }
+
+
+@app.get("/api/scans/{scan_id}/people/{value:path}")
+async def person_detail(scan_id: str, value: str):
+    """Eine Person mit allen Belegen (Quelle, URL bzw. Suchanfrage, Auszug, Zeitpunkt, Modul, Gründe),
+    Gesamtkonfidenz und verknüpften Firmenadressen. Adressen ohne STORE_PERSON_NAMES nur maskiert, damit
+    das Pseudonym nicht über die Adresse aufgelöst wird."""
+    _scan_or_404(scan_id)
+    store = _store()
+    ent = store.get_entity(scan_id, f"person:{value}")
+    if not ent:
+        raise HTTPException(404, "Person nicht gefunden")
+    ent["data"].pop("match_keys", None)
+    neighbors = store.get_neighbors(scan_id, ent["id"])
+    emails = []
+    for n in neighbors:
+        if n["type"] != "email":
+            continue
+        e = store.get_entity(scan_id, n["id"]) or {"data": {}}
+        leaks = sorted(set(e["data"].get("breaches", []) + e["data"].get("leak_sources", [])))
+        emails.append({"address": n["value"] if settings.store_person_names else mask_email(n["value"]),
+                       "leaks": leaks, "infostealer": (e["data"].get("infostealer") or {}).get("hits", 0)})
+    hi, lo = attribution.thresholds(settings)
+    return {"entity": ent, "emails": emails,
+            "related": [n for n in neighbors if n["type"] != "email"],
+            "thresholds": {"confirm": hi, "discard": lo}, "names_stored": settings.store_person_names}
 
 
 @app.get("/api/scans/{scan_id}/logs")
