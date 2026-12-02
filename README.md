@@ -27,8 +27,53 @@ cp .env.example .env    # SEARXNG_URL auf eigene Instanz zeigen lassen
 uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-> Die GUI hat **keine eigene Anmeldung**. Für den Zugriff aus dem LAN gehört sie hinter einen
-> Reverse-Proxy mit Auth (z. B. Authelia, Authentik oder Basic-Auth in nginx/Traefik).
+Beim ersten Start einen Benutzer anlegen (siehe [Anmeldung](#anmeldung)):
+
+```bash
+docker compose exec radar python -m app.cli user add admin      # ohne Docker: python -m app.cli user add admin
+```
+
+## Anmeldung
+
+GUI und API sind standardmäßig (`AUTH_MODE=local`) nur nach Anmeldung erreichbar.
+
+- **Benutzer** liegen in derselben SQLite-Datei. Passwörter werden mit scrypt gehasht (mind. 12 Zeichen).
+  Den ersten Benutzer legst du per CLI an oder über `OSINT_ADMIN_USER`/`OSINT_ADMIN_PASSWORD` in der
+  `.env` (wird nur angelegt, solange es noch keinen Benutzer gibt – danach die Zeilen wieder entfernen).
+- **Browser:** Session-Cookie `HttpOnly`, `SameSite=Strict`, `Secure` bei HTTPS (`COOKIE_SECURE=auto`).
+  Gültig `SESSION_HOURS` (12 h), nach `SESSION_IDLE_MINUTES` (120) ohne Aktivität abgelaufen. In der
+  DB steht nur der SHA-256 des Tokens. Schreibende Anfragen brauchen zusätzlich das CSRF-Token
+  (Header `X-CSRF-Token`), und Anfragen mit fremdem `Origin` werden in jedem Modus abgewiesen.
+- **Login-Drossel:** nach `LOGIN_MAX_FAILURES` (5) Fehlversuchen pro IP bzw. Benutzername innerhalb von
+  `LOGIN_WINDOW_MINUTES` (15) antwortet der Login mit 429.
+- **API-Tokens** für Skripte und Automatisierung: `Authorization: Bearer osr_…`. Anlegen per CLI oder
+  im Browser über `POST /api/auth/tokens`. Das Token wird nur einmal angezeigt.
+- **Sicherheits-Header:** Content-Security-Policy ohne Inline-Skripte, `X-Frame-Options: DENY`,
+  `nosniff`, `Cache-Control: no-store` für die API.
+
+```bash
+python -m app.cli user add <name>            # Passwort wird abgefragt (oder --password-stdin)
+python -m app.cli user passwd <name>         # beendet alle Sessions des Benutzers
+python -m app.cli user del <name>            # inkl. Sessions und Tokens
+python -m app.cli user list
+python -m app.cli token add <name> --label "Nightly-Skript"
+python -m app.cli token list | token del <id>
+
+curl -H "Authorization: Bearer osr_…" http://127.0.0.1:8000/api/scans
+```
+
+**Zugriff aus dem LAN:** Die App selbst ist jetzt abgesichert, Passwort und Cookie gehen ohne TLS aber im
+Klartext über das Netz. Deshalb TLS davor setzen (Caddy, Traefik, nginx) und die App mit
+`--proxy-headers --forwarded-allow-ips=<Proxy-IP>` starten, damit HTTPS und Client-IP erkannt werden.
+Den Port in `docker-compose.yml` nur an die Adresse binden, über die der Proxy zugreift.
+
+**Andere Modi:**
+
+| `AUTH_MODE` | Wann |
+|---|---|
+| `local` | Standard. Eigene Benutzer wie oben. |
+| `proxy` | Authelia, Authentik, oauth2-proxy o. ä. authentifizieren bereits. Der Benutzername kommt aus `AUTH_PROXY_HEADER` (Standard `Remote-User`) und wird nur von Adressen in `AUTH_TRUSTED_PROXIES` akzeptiert. API-Tokens funktionieren zusätzlich. |
+| `none` | Keine Anmeldung, z. B. für rein lokale Nutzung auf 127.0.0.1. Beim Start wird gewarnt. |
 
 ## Datenpunkte und Quellen
 
@@ -58,6 +103,13 @@ uvicorn app.main:app --host 127.0.0.1 --port 8000
 | | xposedornot | Firmen-E-Mails in bekannten Leaks | – |
 | | github | Domain in öffentlichem Code (Configs, Credentials) | gratis Token |
 | | hibp_accounts | Leak-Prüfung je Adresse (ausführlicher) | kostenpflichtig |
+| Darkweb | infostealer | Hudson Rock: Mitarbeitenden-/Kundengeräte mit Infostealer-Infektion, betroffene Login-Seiten | – |
+| | infostealer_email | Hudson Rock je gefundener Firmenadresse (nur Anzahl + Datum) | – |
+| | leakcheck | LeakCheck Public API: Leak-Quellen und Datenarten je Adresse | – |
+| | ransomware_live | Ransomware-Leak-Sites (>300 Gruppen) – eigene Listung oder Erwähnung bei Dritten | – |
+| | ahmia | Ahmia-Index der Tor-Hidden-Services (über das Clearnet) | – |
+| | tor_search *(Tor)* | Direktsuche über Tor: Ahmia-Onion + eigene Onion-Suchmaschinen | Tor-Proxy |
+| | intelx | Intelligence X: Darknet-, Paste- und Leak-Archive (nur Metadaten) | gratis Key |
 
 Die externen Programme subfinder, theHarvester, dnstwist und exiftool sind im Docker-Image enthalten.
 Fehlt eines (z. B. bei lokaler Installation ohne Docker), wird das Modul in der GUI als nicht
@@ -95,6 +147,59 @@ dokumentieren (meist Art. 6 Abs. 1 lit. f DSGVO).
 **Lizenzhinweis:** Shodan InternetDB ist laut Shodan nur für nicht-kommerzielle Nutzung frei. Für
 den Firmeneinsatz die Lizenz klären oder das Modul deaktivieren.
 
+## Darkweb & Tor
+
+Die Module in `app/modules/darkweb.py` beantworten drei Fragen: Sind Geräte oder Zugangsdaten unserer
+Leute in **Infostealer-Logs** aufgetaucht, die in Untergrund-Märkten gehandelt werden? Steht die
+Organisation (oder ein Partner, der uns erwähnt) auf einer **Ransomware-Leak-Site**? Wird die Domain
+oder der Firmenname auf **Onion-Seiten** genannt, etwa in Angeboten für Zugänge oder Daten?
+
+Bevorzugt werden Dienste, die Foren, Märkte und Leak-Sites bereits beobachten (Hudson Rock,
+ransomware.live, Ahmia, Intelligence X). Das ist ergiebiger als eigenes Crawling, und das Tool muss
+sich nirgends anmelden oder mit Kriminellen interagieren.
+
+**Direkt über Tor** (optional):
+
+```bash
+docker compose --profile tor up -d --build   # startet zusätzlich den Container osint-tor
+# in .env:
+TOR_PROXY=socks5h://tor:9050                 # socks5h = auch DNS läuft über Tor
+TOR_SEARCH_ENGINES=Name=http://<adresse>.onion/search?q={q}   # optional, weitere Onion-Suchen
+TOR_CHECK_LEAKSITES=true                     # optional, siehe unten
+```
+
+- `tor_search` fragt Onion-Suchmaschinen direkt im Tor-Netz ab. Eingebaut ist die offizielle
+  Onion-Adresse von Ahmia, weitere Suchmaschinen lassen sich über `TOR_SEARCH_ENGINES` ergänzen.
+  Onion-Adressen wechseln oft, und es gibt viele gefälschte Klone, deshalb die Adresse vorher selbst
+  verifizieren. Abgerufen werden **nur die Ergebnisseiten** der Suchmaschinen, keine Treffer-Seiten.
+- Mit `TOR_CHECK_LEAKSITES=true` prüft `ransomware_live` über Tor, ob ein gemeldeter Leak-Post
+  noch erreichbar ist. Gespeichert wird nur „online/offline", der Seiteninhalt wird verworfen.
+- Über Tor wird ein neutraler Browser-User-Agent gesendet, nicht der `USER_AGENT` mit Firmenkontakt.
+- Der Tor-Container ist ein reiner Client (kein Relay, kein Exit, kein Port nach außen).
+
+**Was bewusst nicht passiert:** Es werden keine Passwörter, Cookies, Dumps, Datei-Samples oder
+Stealer-Logs heruntergeladen oder gespeichert, und es gibt kein Login in Foren oder Märkten und keine
+Käufe. Aus den API-Antworten werden Rechnernamen, IPs und Passwortlisten verworfen, bei URLs aus
+Stealer-Logs bleibt nur Schema + Host. Gespeichert werden Anzahl, Datum, Quelle, Art der Daten,
+Onion-URL und Titel. In Findings erscheinen E-Mail-Adressen ohne `STORE_PERSON_NAMES` maskiert
+(`m***@firma.de`). Treffer manuell nur isoliert sichten (Tor Browser in einer VM, nicht vom
+Arbeitsplatz).
+
+**Nutzungsbedingungen der Quellen** (vor dem Firmeneinsatz prüfen):
+
+| Quelle | Bedingungen |
+|---|---|
+| Hudson Rock Cavalier (Free OSINT Tools) | Kostenlose API, Rate-Limit; Nutzung laut Hudson-Rock-AGB. Für Monitoring im großen Stil kommerzielles Produkt. |
+| ransomware.live | API v2 frei mit Fair-Use; für kommerzielle oder intensive Nutzung PRO-API (Key). Daten stammen von den Leak-Sites selbst. |
+| Ahmia | Freie Suchmaschine (Tor-Projekt-nah), filtert Missbrauchsinhalte. Keine Massenabfragen. |
+| LeakCheck Public API | Frei ohne Key, Rate-Limit; liefert nur Quellenname, Datum, Feldnamen. Kommerziell: kostenpflichtige API. |
+| Intelligence X | Free-Tier mit Registrierung; begrenzte Buckets und Abfragen, AGB von IntelX beachten. |
+| Tor-Netz | Legal nutzbar. Abfragen bleiben bei Suchmaschinen; vor Einsatz mit Rechtsabteilung/DSB abstimmen. |
+
+Wie bei den anderen Leak-Modulen gilt: nur die eigene Organisation bzw. mit Auftrag abfragen.
+Ein Treffer bei Infostealern oder auf einer Leak-Site ist ein möglicher Sicherheitsvorfall, also
+Incident-Response-Prozess anstoßen und Meldepflichten (Art. 33 DSGVO, NIS2) prüfen.
+
 ## Architektur
 
 ```
@@ -109,6 +214,13 @@ app/
     search.py        SearXNG / Brave
     report.py        Verdichtung zur Exposure-Übersicht + Score
     module.py        Basisklasse
+    auth.py          Benutzer, Passwort-Hashing, Sessions, API-Tokens, Login-Drossel
+  web_auth.py        Auth-Middleware (Login, CSRF, Sicherheits-Header) + /api/auth/*
+  cli.py             Benutzer und API-Tokens verwalten
+    launch.py        Gemeinsamer Startpfad für manuelle und geplante Scans
+    scheduler.py     Zeitpläne (SQLite), Ausführung im App-Prozess, Auswertung + Webhook
+    diff.py          Vergleich zweier Scans: neue/verschwundene Assets, neue/behobene Findings, Score
+  schedules_api.py   REST-Endpunkte für Zeitpläne und Scan-Vergleich
   modules/*.py       Plugins – werden automatisch geladen
   static/            GUI (Vanilla JS + Cytoscape, ohne Build-Schritt)
 ```
@@ -160,14 +272,51 @@ async def test_mein_modul(web, store, module_ctx):
     assert ...store.get_entities("scan1", "hostname")...
 ```
 
+## Wiederkehrende Scans und Änderungsvergleich
+
+Im Formular „Neuer Scan“ den Haken **Wiederkehrend ausführen** setzen, Intervall (täglich bis
+30 Tage) und Benachrichtigung wählen. Der erste Lauf startet sofort, danach im gewählten Takt.
+Zweck und Berechtigungsbestätigung gelten für den Zeitplan und werden jedem Lauf mitgegeben.
+Unter **Zeitpläne** lassen sich Zeitpläne pausieren, sofort ausführen, testen und löschen.
+
+- Der Scheduler läuft im App-Prozess (kein Cron, keine Zusatzabhängigkeit) und prüft alle
+  `SCHEDULER_TICK_SECONDS` Sekunden, was fällig ist. Pro Zeitplan läuft höchstens ein Scan
+  gleichzeitig. War die App offline, werden verpasste Läufe nicht nachgeholt, sondern es gibt einen
+  Lauf und danach wieder den normalen Takt.
+- Nach jedem Lauf wird mit dem **vorherigen abgeschlossenen Lauf desselben Zeitplans** verglichen
+  (ersatzweise mit dem letzten abgeschlossenen Scan desselben Ziels): neue/verschwundene Hosts, IPs,
+  offene Ports, CVEs, Technologien u. a., neue/behobene Findings, geänderte Schweregrade und die
+  Score-Änderung. Personen werden nur als Anzahl verglichen.
+- Der Tab **Änderungen** zeigt diesen Vergleich für jeden Scan, auch für manuelle. Die Basis lässt
+  sich dort frei wählen.
+- **Benachrichtigung per Webhook** (optional): `NOTIFY_WEBHOOK_URL` als Standard oder eine URL pro
+  Zeitplan. Modi: *bei Änderungen* (Standard), *nur bei neuen Findings*, *nach jedem Lauf*, *nie*.
+  Gesendet wird JSON mit `text` (Slack, Mattermost, Rocket.Chat) bzw. `content` (Discord) plus
+  strukturierten Feldern (`stats`, `new_hosts`, `new_findings`, …). Personenbezogene Entitäten
+  werden darin maskiert. Webhook-URLs gibt die API nur gekürzt aus.
+- **Aufbewahrung:** `RETENTION_DAYS` gilt auch bei Dauerbetrieb (Prüfung alle 6 Stunden). Ein
+  Intervall länger als die Aufbewahrungsfrist wird abgelehnt, weil sonst der Vorlauf zum Vergleich
+  fehlt. Gelöschte Zeitpläne lassen ihre Scans bis zum Ablauf der Frist stehen.
+- Scans, die beim Beenden der App noch liefen, werden beim nächsten Start als „error“ markiert.
+
 ## API
 
 | Methode | Pfad | |
 |---|---|---|
+| POST | `/api/auth/login` · `/api/auth/logout` | Anmelden (`username`, `password`) / Abmelden |
+| GET | `/api/auth/me` | angemeldeter Benutzer + CSRF-Token |
+| POST | `/api/auth/password` | Passwort ändern (`current`, `new`) |
+| GET · POST · DELETE | `/api/auth/tokens` · `/api/auth/tokens/{id}` | eigene API-Tokens |
 | GET | `/api/modules` | verfügbare Module |
 | POST | `/api/scans` | Scan starten (`target`, `org`, `purpose`, `authorized`, `modules`, `max_depth`) |
 | GET | `/api/scans/{id}` | Status, Zähler, Exposure-Übersicht |
 | GET | `/api/scans/{id}/findings` · `/entities` · `/graph` · `/logs` | Details |
 | GET | `/api/scans/{id}/export.json` · `/export.csv?what=findings\|entities` | Export |
+| GET | `/api/scans/{id}/diff?base=<id>` | Vergleich mit vorherigem Lauf (oder `base`) |
+| GET | `/api/scans/{id}/diff/payload` | Vorschau des Webhook-Inhalts |
+| GET · POST | `/api/schedules` | Zeitpläne auflisten / anlegen (wie Scan + `interval_hours`, `notify_on`, `webhook_url`, `run_now`, `name`, `enabled`) |
+| GET · PATCH · DELETE | `/api/schedules/{id}` | Details inkl. Laufhistorie / ändern / löschen |
+| POST | `/api/schedules/{id}/run` · `/test-webhook` | Sofort ausführen / Test-Nachricht senden |
 
-Interaktive Doku unter `/docs`.
+Alle Endpunkte außer Login/Status brauchen eine Anmeldung (Session-Cookie + `X-CSRF-Token` bei
+schreibenden Anfragen, oder `Authorization: Bearer osr_…`). Interaktive Doku unter `/docs`.
