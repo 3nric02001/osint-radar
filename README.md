@@ -37,6 +37,7 @@ uvicorn app.main:app --host 127.0.0.1 --port 8000
 | Subdomains | crtsh, certspotter | Certificate Transparency | – |
 | | hackertarget, otx, urlscan | Passive DNS / Scan-Archive | optional gratis |
 | | subfinder | ~40 passive Quellen gebündelt (im Docker-Image enthalten) | optional |
+| | theharvester | Zusätzliche passive Quellen (Suchmaschinen, Common Crawl, RapidDNS …), dedupliziert; Personenlisten werden verworfen | optional |
 | | dns_bruteforce *(aktiv, Standard aus)* | Wortliste gegen die Nameserver | – |
 | Infrastruktur | dns, ptr | DNS inkl. MX-Provider, SaaS-Verifizierungstoken, Takeover-Check | – |
 | | rdap | Registrar, Ablaufdatum, DNSSEC | – |
@@ -51,10 +52,16 @@ uvicorn app.main:app --host 127.0.0.1 --port 8000
 | | social | Firmenkonten auf LinkedIn, Instagram, Facebook, X, YouTube, GitHub, Kununu | SearXNG |
 | | email_mentions | „@domain" im Web, indexierte Dokumente | SearXNG |
 | | email_pattern | Ableitung des Adressschemas (vorname.nachname@ …) | – |
+| | doc_metadata *(aktiv)* | **Dokument-Metadaten** (exiftool): Autoren, Benutzerkennungen, AD-Domäne, Software, interne Server aus öffentlichen PDFs/Office-Dateien | SearXNG optional |
+| Threat Intel | typosquat | **Lookalike-Domains** (dnstwist): registrierte Tippfehler-/Homoglyph-Varianten, v. a. mit Mailserver | – |
 | Leaks | hibp_domain | Wurde ein eigener Dienst geleakt? | – |
 | | xposedornot | Firmen-E-Mails in bekannten Leaks | – |
 | | github | Domain in öffentlichem Code (Configs, Credentials) | gratis Token |
 | | hibp_accounts | Leak-Prüfung je Adresse (ausführlicher) | kostenpflichtig |
+
+Die externen Programme subfinder, theHarvester, dnstwist und exiftool sind im Docker-Image enthalten.
+Fehlt eines (z. B. bei lokaler Installation ohne Docker), wird das Modul in der GUI als nicht
+verfügbar angezeigt und nicht gestartet. Limits und Quellen stehen in `.env.example`.
 
 „Aktiv" bedeutet, dass das Modul Systeme des Ziels direkt anspricht, also normale Web- oder
 TLS-Anfragen wie bei einem Browserbesuch stellt. Alle anderen Module fragen nur Dritte ab.
@@ -72,6 +79,12 @@ TLS-Anfragen wie bei einem Browserbesuch stellt. Alle anderen Module fragen nur 
   öffentlich identifizierbar?" reicht das. Mit `STORE_PERSON_NAMES=true` werden Klarnamen,
   Rollen und abgeleitete E-Mail-Adressen gespeichert, etwa für die Zielgruppenplanung einer
   Phishing-Simulation.
+- **Dokument-Metadaten** werden genauso behandelt: Autorennamen werden zu Pseudonymen mit Initialen,
+  Benutzerkennungen (z. B. `CORP\jdoe`, `C:\Users\…`) werden nur als Pseudonym plus Format
+  („vorname.nachname“, „Kürzel (4)“) gespeichert. Von den Rohmetadaten bleibt nur eine Positivliste
+  (Software, Firma, Datum, interne Servernamen). Dokumente fremder Hosts werden nicht geladen.
+- **theHarvester** liefert teils Personenlisten (LinkedIn/Twitter). Die werden verworfen; Personen
+  kommen ausschließlich aus dem pseudonymisierenden people-Modul.
 - Scans werden nach `RETENTION_DAYS` automatisch gelöscht. Zu jedem Scan wird der **Zweck**
   gespeichert, außerdem muss vor dem Start die **Berechtigung** bestätigt werden.
 

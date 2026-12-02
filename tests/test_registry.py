@@ -7,6 +7,7 @@ EXPECTED = {
     "dns", "ptr", "rdap", "ripestat", "internetdb", "web", "tls", "wayback", "email_security",
     "org_web", "people", "social", "email_mentions", "email_pattern",
     "hibp_domain", "xposedornot", "github", "hibp_accounts",
+    "typosquat", "doc_metadata", "theharvester",
 }
 
 
@@ -22,7 +23,7 @@ def test_active_and_default_flags():
     mods = discover()
     assert mods["dns_bruteforce"].default_enabled is False
     assert mods["hibp_accounts"].default_enabled is False
-    for name in ("web", "tls", "dns_bruteforce"):
+    for name in ("web", "tls", "dns_bruteforce", "doc_metadata"):
         assert mods[name].active, name
 
 
@@ -38,6 +39,9 @@ def test_availability_requires_keys_and_binaries(monkeypatch):
     monkeypatch.setattr("shutil.which", lambda _b: None)
     ok, reason = mods["subfinder"].availability(s)
     assert not ok and "subfinder" in reason
+    for name, binary in (("typosquat", "dnstwist"), ("doc_metadata", "exiftool"), ("theharvester", "theHarvester")):
+        ok, reason = mods[name].availability(s)
+        assert not ok and binary in reason and mods[name].info(s)["default_enabled"] is False
     info = mods["subfinder"].info(s)
     assert info["available"] is False and info["default_enabled"] is False
 
