@@ -13,11 +13,11 @@ const api = async (path, opts = {}) => {
 };
 const SEV = ["critical", "high", "medium", "low", "info"];
 const SEV_DE = { critical: "Kritisch", high: "Hoch", medium: "Mittel", low: "Niedrig", info: "Info" };
-const TYPE_COLORS = {   // Neon-Palette, abgestimmt auf das dunkle Theme
-  domain: "#22d3ee", hostname: "#3d9bff", ip: "#a78bfa", asn: "#7b8ea3", netblock: "#5b6b7d", service: "#ffb020",
-  vulnerability: "#ff4d6d", certificate: "#2dd4bf", technology: "#e2b86b", url: "#7fb4e0", email: "#f472b6",
-  email_candidate: "#b07599", person: "#ff8a5c", organization: "#e6f6fb", social_account: "#d9e36a",
-  breach: "#ff2e63", repository: "#94a3b8", document: "#86efac", darkweb_mention: "#c084fc",
+const TYPE_COLORS = {
+  domain: "#4f8fd6", hostname: "#5fa8b8", ip: "#8f86c9", asn: "#7d8792", netblock: "#5f6974", service: "#c99a3e",
+  vulnerability: "#d23f57", certificate: "#6fae8f", technology: "#a8926a", url: "#7b9cc0", email: "#c27a9e",
+  email_candidate: "#8f6a80", person: "#d0805a", organization: "#d8dde3", social_account: "#a9ad62",
+  breach: "#b8364c", repository: "#8a97a6", document: "#86a37a", darkweb_mention: "#9a6fc0",
 };
 
 const state = { meta: null, modules: [], scanId: null, scan: null, logSeq: 0, timer: null, cy: null,
@@ -321,23 +321,20 @@ async function loadGraph(force) {
     ...g.edges.map((e, i) => ({ data: { id: `e${i}`, source: e.source, target: e.target, label: e.label } })),
   ];
   const usedTypes = [...new Set(g.nodes.map((n) => n.type))];
-  $("#g-legend").innerHTML = usedTypes.map((t) => `<span><i style="background:${TYPE_COLORS[t] || "#888"};color:${TYPE_COLORS[t] || "#888"}"></i>${esc(state.meta.entity_types[t] || t)}</span>`).join("");
+  $("#g-legend").innerHTML = usedTypes.map((t) => `<span><i style="background:${TYPE_COLORS[t] || "#888"}"></i>${esc(state.meta.entity_types[t] || t)}</span>`).join("");
   if (state.cy) { state.cy.json({ elements }); runLayout(); return; }
   state.cy = cytoscape({
     container: $("#cy"), elements, wheelSensitivity: 0.25,
     style: [
       { selector: "node", style: { "background-color": (n) => TYPE_COLORS[n.data("type")] || "#888", label: "data(label)",
-        color: "#8fa3b8", "font-size": 9, "font-family": "ui-monospace, Menlo, Consolas, monospace", "text-valign": "bottom", "text-margin-y": 4,
-        width: 12, height: 12, "min-zoomed-font-size": 7, "border-width": 1.5, "border-color": "#06090d",
-        "underlay-color": (n) => TYPE_COLORS[n.data("type")] || "#888", "underlay-opacity": 0.18, "underlay-padding": 4, "underlay-shape": "ellipse",
-        "text-outline-color": "#070b10", "text-outline-width": 2 } },
-      { selector: 'node[type="domain"], node[type="organization"]', style: { width: 26, height: 26, "font-size": 12, "font-weight": 700,
-        color: "#e6f6fb", "underlay-opacity": 0.3, "underlay-padding": 8 } },
-      { selector: 'node[type="vulnerability"], node[type="breach"]', style: { shape: "diamond", "underlay-shape": "round-diamond", "underlay-opacity": 0.3 } },
-      { selector: "node[?oos]", style: { opacity: 0.4, "underlay-opacity": 0 } },
-      { selector: "edge", style: { width: 0.8, "line-color": "#1d3442", "curve-style": "bezier", "target-arrow-shape": "triangle", "target-arrow-color": "#1d3442", "arrow-scale": 0.55 } },
-      { selector: "node:selected", style: { "border-width": 2, "border-color": "#22d3ee", "underlay-color": "#22d3ee", "underlay-opacity": 0.35, "underlay-padding": 9, color: "#22d3ee" } },
-      { selector: "edge:selected", style: { "line-color": "#22d3ee", "target-arrow-color": "#22d3ee", width: 1.6 } },
+        color: "#9aa4af", "font-size": 9, "text-valign": "bottom", "text-margin-y": 3, width: 12, height: 12, "min-zoomed-font-size": 7,
+        "text-outline-color": "#161a1f", "text-outline-width": 2 } },
+      { selector: 'node[type="domain"], node[type="organization"]', style: { width: 24, height: 24, "font-size": 11.5, "font-weight": 600, color: "#e3e6ea" } },
+      { selector: 'node[type="vulnerability"], node[type="breach"]', style: { shape: "diamond" } },
+      { selector: "node[?oos]", style: { opacity: 0.4 } },
+      { selector: "edge", style: { width: 1, "line-color": "#323a45", "curve-style": "bezier", "target-arrow-shape": "triangle", "target-arrow-color": "#323a45", "arrow-scale": 0.6 } },
+      { selector: "node:selected", style: { "border-width": 2, "border-color": "#e3e6ea" } },
+      { selector: "edge:selected", style: { "line-color": "#4f8fd6", "target-arrow-color": "#4f8fd6", width: 1.5 } },
     ],
   });
   state.cy.on("tap", "node", async (ev) => {
