@@ -17,7 +17,7 @@ const TYPE_COLORS = {
   domain: "#3fb68b", hostname: "#4a9fd8", ip: "#b48ce0", asn: "#8b96a3", netblock: "#6c7785", service: "#e0a33a",
   vulnerability: "#e5534b", certificate: "#5fb3b3", technology: "#c9a26b", url: "#7aa2c4", email: "#e07bb0",
   email_candidate: "#a06a88", person: "#f08a5d", organization: "#ffffff", social_account: "#d0d06a",
-  breach: "#d63b6a", repository: "#9aa5b1", document: "#8fb98f",
+  breach: "#d63b6a", repository: "#9aa5b1", document: "#8fb98f", darkweb_mention: "#9b4dca",
 };
 
 const state = { meta: null, modules: [], scanId: null, scan: null, logSeq: 0, timer: null, cy: null,
@@ -207,7 +207,28 @@ function renderOverview(s) {
     (l) => s.risky_ports.includes(Number(l.split(" ")[1])) ? "var(--high)" : "var(--low)");
   const techs = [...new Set([...(s.saas || []), ...s.technologies])];
   $("#techs").innerHTML = techs.length ? techs.map((t) => `<span class="tag">${esc(t)}</span>`).join("") : '<div class="empty">Keine Daten</div>';
+  renderDarkweb(s.darkweb);
   $("#top-findings").innerHTML = s.top_findings.length ? s.top_findings.map(findingHtml).join("") : '<div class="empty">Noch keine Findings</div>';
+}
+function renderDarkweb(d) {
+  const el = $("#darkweb");
+  if (!el) return;
+  if (!d) { el.innerHTML = '<div class="empty">Keine Daten</div>'; return; }
+  const st = d.infostealer || {};
+  const bad = (n) => `<span class="${n ? "bad" : "ok"}">${esc(n || 0)}</span>`;
+  const claims = d.ransomware_claims.length ? d.ransomware_claims.map((c) =>
+    `<span class="bad">${esc(c.group)} · ${esc(c.victim)} · ${esc(c.date || "?")}${c.claim_online === true ? " · Post online" : c.claim_online === false ? " · Post offline" : ""}</span>`).join("<br>") : '<span class="ok">keine</span>';
+  const fam = Object.entries(st.families || {}).map(([k, v]) => `${k} (${v})`).join(", ");
+  el.innerHTML = `<div class="kv">
+    <span class="k">Infostealer: Mitarbeitende</span><span class="v">${bad(st.employees)}${st.last_employee ? ` <span class="muted">zuletzt ${esc(st.last_employee.slice(0, 10))}</span>` : ""}</span>
+    <span class="k">Infostealer: Kunden/Nutzer</span><span class="v">${esc(st.users ?? "–")}</span>
+    <span class="k">Betroffene Login-Seiten</span><span class="v">${esc((st.employee_login_hosts || []).slice(0, 6).join(", ") || "–")}</span>
+    <span class="k">Stealer-Familien</span><span class="v">${esc(fam || "–")}</span>
+    <span class="k">Adressen auf infizierten Geräten</span><span class="v">${bad(d.stealer_emails)}</span>
+    <span class="k">Ransomware-Leak-Sites</span><span class="v">${claims}</span>
+    <span class="k">Erwähnungen in fremden Leaks</span><span class="v">${esc(d.ransomware_mentions)}</span>
+    <span class="k">Onion-Seiten mit Treffer</span><span class="v">${esc(d.onion_mentions)}</span>
+    </div>`;
 }
 function findingHtml(f) {
   return `<div class="finding"><span class="sev ${esc(f.severity)}">${esc(SEV_DE[f.severity])}</span><div>
@@ -241,6 +262,11 @@ function summarize(e) {
   if (d.role_category) p.push(d.role_category);
   if (d.breaches?.length) p.push(`Leaks: ${d.breaches.slice(0, 5).join(", ")}`);
   if (d.resolves === false) p.push("löst nicht auf");
+  if (d.group) p.push(`Gruppe ${d.group}${d.victim ? ` · ${d.victim}` : ""}`);
+  if (d.source && e.type === "darkweb_mention") p.push(d.source);
+  if (d.title && e.type === "darkweb_mention") p.push(d.title);
+  if (d.infostealer) p.push(`Infostealer: ${d.infostealer.hits || d.infostealer.employees || 0} Treffer`);
+  if (d.leak_fields?.length) p.push(`Leak-Daten: ${d.leak_fields.slice(0, 6).join(", ")}`);
   if (d.date) p.push(d.date);
   return p.join(" · ");
 }

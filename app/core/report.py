@@ -35,8 +35,11 @@ def build_summary(store, scan_id: str) -> dict:
     socials = [{"platform": e["data"].get("platform"), "url": e["value"]}
                for e in ents if e["type"] == "social_account"]
     emails = [e for e in ents if e["type"] == "email" and e["in_scope"]]
-    leaked_emails = [e["value"] for e in emails if e["data"].get("breaches")]
+    leaked_emails = [e["value"] for e in emails
+                     if e["data"].get("breaches") or e["data"].get("leak_sources") or e["data"].get("infostealer")]
     breaches = sorted({e["value"] for e in ents if e["type"] == "breach"})
+
+    darkweb = build_darkweb(ents, root_data)
 
     # Einfacher, transparenter Score (0–100). Bewusst simpel – als Trendindikator gedacht.
     score = 0
@@ -45,6 +48,7 @@ def build_summary(store, scan_id: str) -> dict:
     score += min(sum(n for p, n in ports.items() if p in RISKY_PORTS) * 4, 15)
     score += min(high_value * 1, 15)
     score += min(len(leaked_emails) * 2, 10)
+    score += min(darkweb["infostealer"].get("employees", 0) * 2 + len(darkweb["ransomware_claims"]) * 10, 15)
     score = min(score, 100)
 
     return {
@@ -71,5 +75,24 @@ def build_summary(store, scan_id: str) -> dict:
         "social_accounts": socials[:50],
         "emails": {"total": len(emails), "leaked": len(leaked_emails)},
         "breaches": breaches,
+        "darkweb": darkweb,
         "top_findings": sorted(findings, key=lambda f: -SEVERITY_RANK.get(f["severity"], 0))[:15],
+    }
+
+
+def build_darkweb(ents: list[dict], root_data: dict) -> dict:
+    """Darkweb-/Untergrund-Kennzahlen (Module aus app/modules/darkweb.py)."""
+    mentions = [e for e in ents if e["type"] == "darkweb_mention"]
+    claims = [e["data"] for e in mentions if e["data"].get("kind") == "ransomware_claim"]
+    stealer = root_data.get("infostealer", {})
+    return {
+        "infostealer": {k: stealer.get(k) for k in ("employees", "users", "third_parties", "last_employee",
+                                                     "last_user", "families", "employee_login_hosts")
+                        if stealer.get(k) is not None},
+        "stealer_emails": sum(1 for e in ents if e["type"] == "email" and e["data"].get("infostealer")),
+        "ransomware_claims": [{k: c.get(k) for k in ("group", "victim", "date", "claim_online")} for c in claims],
+        "ransomware_mentions": sum(1 for e in mentions if e["data"].get("kind") == "ransomware_mention"),
+        "onion_mentions": sum(1 for e in mentions if e["value"].startswith("http") and ".onion" in e["value"]
+                              and not e["data"].get("kind")),
+        "intelx": root_data.get("intelx", {}),
     }

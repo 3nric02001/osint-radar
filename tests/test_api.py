@@ -75,7 +75,8 @@ def test_index_meta_modules(client):
 def test_real_module_registry_loads_at_startup(tmp_path, monkeypatch):
     monkeypatch.setattr(app_settings, "db_path", str(tmp_path / "api.db"))
     with TestClient(main.app) as c:
-        assert len(c.get("/api/modules").json()) == 25
+        from tests.test_registry import EXPECTED
+        assert len(c.get("/api/modules").json()) == len(EXPECTED)
 
 
 @pytest.mark.parametrize("body,detail", [
