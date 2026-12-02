@@ -39,6 +39,8 @@ PANEL_SIGS = [
     ("Jenkins", r"x-jenkins|jenkins"), ("Grafana", r"grafana"), ("Kibana", r"kibana"),
     ("phpMyAdmin", r"phpmyadmin"), ("GitLab", r"gitlab"), ("Confluence", r"confluence"), ("Jira", r"jira"),
     ("SharePoint", r"microsoftsharepointteamservices|sharepoint"), ("Plesk", r"plesk"), ("cPanel", r"cpanel"),
+    ("Nextcloud", r"nextcloud"), ("ownCloud", r"owncloud"),
+    ("Bitwarden/Vaultwarden (Passwort-Tresor)", r"bitwarden|vaultwarden"),
     ("Synology DSM", r"synology"), ("QNAP", r"qnap"), ("Proxmox VE", r"proxmox"), ("Zimbra", r"zimbra"),
 ]
 SEC_HEADERS = {

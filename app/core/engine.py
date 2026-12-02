@@ -71,6 +71,7 @@ class ScanRun:
         self.sem = asyncio.Semaphore(self.settings.concurrency)
         self.entity_count = 0
         self.limit_warned = False
+        self.queued: set[str] = set()   # IDs, die bereits zur Expansion eingereiht wurden
 
     # ---- Ausgabe von Modulen ------------------------------------------------
     def emit(self, etype: str, value: str, data: dict, rel: str, parent: Entity | None, source: str):
@@ -88,13 +89,16 @@ class ScanRun:
             self.store.add_relation(self.scan_id, parent.id, ent.id, rel, source)
         if is_new:
             self.entity_count += 1
-            if self.entity_count >= self.settings.max_entities:
-                if not self.limit_warned:
-                    self.limit_warned = True
-                    self.store.add_log(self.scan_id, "warn", "engine",
-                                       f"Entitätslimit ({self.settings.max_entities}) erreicht – keine weitere Expansion.")
-            elif scoped and depth <= self.max_depth:
-                self.queue.put_nowait(ent)
+        if self.entity_count > self.settings.max_entities:
+            if not self.limit_warned:
+                self.limit_warned = True
+                self.store.add_log(self.scan_id, "warn", "engine",
+                                   f"Entitätslimit ({self.settings.max_entities}) erreicht – keine weitere Expansion.")
+        elif scoped and depth <= self.max_depth and ent.id not in self.queued:
+            # Auch bereits bekannte Entitäten einreihen, wenn sie erst jetzt in den Scope rutschen
+            # (z. B. IP zuerst über fremden Host, später über eigene Subdomain gefunden).
+            self.queued.add(ent.id)
+            self.queue.put_nowait(ent)
         return ent
 
     # ---- Ablauf -------------------------------------------------------------
@@ -115,11 +119,11 @@ class ScanRun:
         self.store.set_status(self.scan_id, "running")
         self.store.add_log(self.scan_id, "info", "engine",
                            f"Scan gestartet: {self.root} · Module: {', '.join(m.name for m in self.modules)}")
-        self.emit("domain", self.root, {"root": True}, "seed", None, "eingabe")
-        if self.org:
-            root_ent = Entity("domain", self.root)
-            self.emit("organization", self.org, {"name": self.org}, "betreibt", root_ent, "eingabe")
         try:
+            self.emit("domain", self.root, {"root": True}, "seed", None, "eingabe")
+            if self.org:
+                root_ent = Entity("domain", self.root)
+                self.emit("organization", self.org, {"name": self.org}, "betreibt", root_ent, "eingabe")
             while not self.queue.empty() or self.tasks:
                 while not self.queue.empty():
                     ent = self.queue.get_nowait()
@@ -151,6 +155,12 @@ class ScanRun:
             self.store.add_log(self.scan_id, "warn", "engine", "Scan abgebrochen")
             self.store.set_status(self.scan_id, "cancelled")
             raise
+        except Exception as e:
+            for t in list(self.tasks):
+                t.cancel()
+            self.store.add_log(self.scan_id, "error", "engine", f"Scan fehlgeschlagen: {type(e).__name__}: {e}")
+            self.store.set_status(self.scan_id, "error")
+            self.engine.debug(traceback.format_exc())
 
 
 class Engine:

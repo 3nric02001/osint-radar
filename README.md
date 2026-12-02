@@ -126,6 +126,27 @@ Gute Kandidaten für die Erweiterung sind theHarvester als externer Aufruf (wie 
 Metadaten-Auswertung archivierter Dokumente (exiftool), Typosquatting-Erkennung (dnstwist) und
 ein Scheduler für wiederkehrende Scans mit Diff zum letzten Lauf.
 
+## Tests
+
+```bash
+python -m venv .venv && . .venv/bin/activate
+pip install -r requirements-dev.txt
+pytest
+```
+
+Die Suite läuft komplett offline: HTTP geht über `httpx.MockTransport` (Fixture `web`, unbekannte
+URLs lassen den Test scheitern), dnspython wird über die Fixture `fake_dns` auf eine Tabelle
+umgebogen, und ein Socket-Wächter blockiert jeden echten Verbindungsaufbau. Für ein neues Modul
+reicht meist ein Test nach dem Muster in `tests/test_mod_*.py`:
+
+```python
+async def test_mein_modul(web, store, module_ctx):
+    web.add("https://api.example.org/lookup", json={...})
+    ctx, ent = module_ctx(MeinModul())            # Root-Domain example.de
+    await MeinModul().run(ent, ctx)
+    assert ...store.get_entities("scan1", "hostname")...
+```
+
 ## API
 
 | Methode | Pfad | |

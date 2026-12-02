@@ -70,13 +70,17 @@ class DnsRecords(Module):
         is_root = ent.type == "domain"
         types = ["A", "AAAA", "CNAME", "MX", "NS", "TXT", "SOA", "CAA"] if is_root else ["A", "AAAA", "CNAME"]
         records: dict[str, list[str]] = {}
+        unreachable = False
         for t in types:
             try:
                 ans = await r.resolve(ent.value, t)
             except dns.resolver.NXDOMAIN:
                 ctx.update(ent, {"resolves": False})
                 return
-            except (dns.resolver.NoAnswer, dns.resolver.NoNameservers, dns.exception.Timeout):
+            except dns.resolver.NoAnswer:
+                continue
+            except (dns.resolver.NoNameservers, dns.exception.Timeout):
+                unreachable = True
                 continue
             records[t] = [a.to_text() for a in ans]
 
@@ -116,6 +120,9 @@ class DnsRecords(Module):
 
         if records:
             ctx.update(ent, {"dns": records, "resolves": True})
+        elif not is_root and not unreachable:
+            # Name existiert, hat aber keine A/AAAA/CNAME-Daten (NODATA) → löst nicht auf
+            ctx.update(ent, {"resolves": False})
         if is_root and "CAA" not in records:
             ctx.finding("low", "Kein CAA-Record",
                         "Ohne CAA darf jede Zertifizierungsstelle Zertifikate für die Domain ausstellen.",
