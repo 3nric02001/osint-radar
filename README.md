@@ -84,13 +84,25 @@ Den Port in `docker-compose.yml` nur an die Adresse binden, über die der Proxy 
 | | subfinder | ~40 passive Quellen gebündelt (im Docker-Image enthalten) | optional |
 | | theharvester | Zusätzliche passive Quellen (Suchmaschinen, Common Crawl, RapidDNS …), dedupliziert; Personenlisten werden verworfen | optional |
 | | dns_bruteforce *(aktiv, Standard aus)* | Wortliste gegen die Nameserver | – |
+| | virustotal, securitytrails | Passive DNS in der Breite | gratis Key |
+| | reverse_pdns | Reverse Passive DNS je eigener IP (Mnemonic, Robtex): vergessene Hosts, weitere Domains | – |
 | Infrastruktur | dns, ptr | DNS inkl. MX-Provider, SaaS-Verifizierungstoken, Takeover-Check | – |
 | | rdap | Registrar, Ablaufdatum, DNSSEC | – |
 | | ripestat | IP → Netzblock → AS/Betreiber | – |
+| | cloud_ranges | IP → AWS/Azure/Google Cloud/Oracle/Cloudflare/Fastly (offizielle IP-Listen, Region, Dienst) | – |
+| | netblock_sweep *(Standard aus)* | Jede IP eigener Netzblöcke (bis /22) passiv über Shodan InternetDB – Systeme ohne DNS-Namen | – |
+| Zuordnung | m365_tenant | Microsoft-365-Tenant-ID, Markenname, Föderation (ADFS-Host) | – |
+| | crtsh_org | Zertifikate mit dem Firmennamen im Subject (O=) → eigene Hosts und weitere Domains (Reverse-WHOIS-Ersatz) | – |
+| | gleif | Mutter-/Tochtergesellschaften aus dem LEI-Register | – |
+| | wikidata | Offizielle Websites der Organisation, Töchter, Mutter und Marken | – |
+| | org_netblocks | IP-Bereiche und AS, die auf den Firmennamen registriert sind (RIPE-Datenbank) | – |
+| | tracking_pivot | Weitere Domains mit derselben Analytics-/Tag-Manager-/AdSense-ID (HackerTarget) | – |
+| | related_domains | Führt alle Hinweise auf weitere Domains zusammen, prüft Nameserver, Mailserver und M365-Tenant → Konfidenz 0–100 | – |
 | Exposure | internetdb | Shodan InternetDB: Ports, CPEs, CVEs, Tags | – |
 | Web *(aktiv)* | web | Titel, Technologien, Security-Header, **VPN-/Admin-Portale** | – |
 | | tls | Zertifikat: SANs, Ablauf, Selbstsignierung | – |
 | | wayback | Archiv-URLs: sensible Dateien, Admin-Pfade, Dokumente | – |
+| | web_links | Hosts aus Links und JavaScript, Tracking-IDs, Weiterleitungen, Favicon-Hash mit Pivot-Links (Shodan/Censys/FOFA) | – |
 | E-Mail | email_security | SPF, DMARC, DKIM, MTA-STS, TLS-RPT, BIMI | – |
 | Organisation & Personen | org_web *(aktiv)* | **Impressum**: Geschäftsführung, HRB, Gericht, USt-IdNr., E-Mails | – |
 | | people | LinkedIn/XING-Profile **über den Suchindex** → Rollenkategorien | SearXNG |
@@ -98,6 +110,7 @@ Den Port in `docker-compose.yml` nur an die Adresse binden, über die der Proxy 
 | | email_mentions | „@domain" im Web, indexierte Dokumente | SearXNG |
 | | email_pattern | Ableitung des Adressschemas (vorname.nachname@ …) | – |
 | | doc_metadata *(aktiv)* | **Dokument-Metadaten** (exiftool): Autoren, Benutzerkennungen, AD-Domäne, Software, interne Server aus öffentlichen PDFs/Office-Dateien | SearXNG optional |
+| Exposure | cloud_storage | Öffentlich lesbare S3-/Azure-Blob-/GCS-Speicher: per CNAME verknüpft oder aus dem Firmennamen abgeleitet | – |
 | Threat Intel | typosquat | **Lookalike-Domains** (dnstwist): registrierte Tippfehler-/Homoglyph-Varianten, v. a. mit Mailserver | – |
 | Leaks | hibp_domain | Wurde ein eigener Dienst geleakt? | – |
 | | xposedornot | Firmen-E-Mails in bekannten Leaks | – |
@@ -117,6 +130,29 @@ verfügbar angezeigt und nicht gestartet. Limits und Quellen stehen in `.env.exa
 
 „Aktiv" bedeutet, dass das Modul Systeme des Ziels direkt anspricht, also normale Web- oder
 TLS-Anfragen wie bei einem Browserbesuch stellt. Alle anderen Module fragen nur Dritte ab.
+
+### Zugehörige Domains (Attribution)
+
+EASM-Werkzeuge finden nicht nur Subdomains, sondern auch weitere Root-Domains der Organisation (Länder-Domains,
+Kampagnen-Sites, Altlasten aus Übernahmen). OSINT-Radar sammelt dafür Hinweise aus mehreren Modulen und bewertet
+jeden Kandidaten mit Punkten je Grund (gleiche Gründe zählen einmal):
+
+| Signal | Punkte |
+|---|---|
+| Offizielle Website laut Wikidata | 60 |
+| Im TLS-Zertifikat eines eigenen Hosts (SAN) | 55 |
+| CT-Zertifikat auf den Firmennamen (O=) · Weiterleitung von eigener Seite | 50 |
+| Gleiche Tracking-ID · Website einer Tochter/Mutter laut Wikidata | 45 |
+| Gleicher Microsoft-365-Tenant (Prüfung am Scan-Ende) | 45 |
+| Zeigte historisch auf eine eigene IP und trägt den Firmennamen | 35 |
+| Gleicher Nameserver-/Mailserver-Betreiber (ohne Massenanbieter) | je 20 |
+| Verlinkt von eigener Website · Zeigte auf eigene IP ohne Namensbezug (nicht bei Cloud-IPs) | 20 |
+| Namensähnlichkeit | 15 |
+
+Ab 70 gilt eine Domain als „wahrscheinlich zugehörig“, ab 40 als „möglich“. Kandidaten liegen bewusst
+**außerhalb des Scan-Umfangs** und werden nicht automatisch gescannt – eine Fehlzuordnung würde sonst fremde
+Organisationen treffen. In der Übersicht legt „Scan anlegen“ einen vorbefüllten Scan an. Obergrenzen:
+`RELATED_VERIFY_MAX` (geprüfte Kandidaten), `NETBLOCK_SWEEP_MAX` (IPs im Netzblock-Sweep).
 
 ## Wie Personen-Daten entstehen (und warum so)
 

@@ -27,6 +27,10 @@ ENTITY_TYPES = {
     "repository": "Code-Repository",
     "document": "Dokument",
     "darkweb_mention": "Darkweb-Fund",
+    "related_domain": "Zugehörige Domain (Kandidat)",
+    "related_org": "Verbundene Organisation",
+    "tracking_id": "Tracking-/Analytics-ID",
+    "cloud_bucket": "Cloud-Speicher",
 }
 
 

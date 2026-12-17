@@ -9,6 +9,9 @@ EXPECTED = {
     "hibp_domain", "xposedornot", "github", "hibp_accounts",
     "typosquat", "doc_metadata", "theharvester",
 }
+EXPECTED |= {"virustotal", "securitytrails", "reverse_pdns", "cloud_ranges", "cloud_storage", "web_links",
+             "tracking_pivot", "gleif", "wikidata", "org_netblocks", "netblock_sweep", "m365_tenant", "crtsh_org",
+             "related_domains"}
 EXPECTED |= {"infostealer", "infostealer_email", "leakcheck", "ransomware_live", "ahmia", "tor_search", "intelx"}
 
 

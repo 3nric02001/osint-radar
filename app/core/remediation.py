@@ -111,6 +111,26 @@ CATALOG: dict[str, dict] = {
                           "DNS-Einträge beim Abbau von Cloud-Ressourcen immer mit entfernen.",
         "references": [OWASP_TAKEOVER],
     },
+    "public_bucket": {
+        "recommendation": "Inhalt sichten und den öffentlichen Lesezugriff entziehen (AWS: Block Public Access, "
+                          "Azure: anonymen Blob-Zugriff am Speicherkonto deaktivieren, GCS: allUsers/"
+                          "allAuthenticatedUsers entfernen). Gehört der Speicher nicht Ihrer Organisation, Befund "
+                          "verwerfen. Zugriffsprotokolle auf frühere Abrufe prüfen.",
+        "references": [_r("AWS – Blocking public access to Amazon S3 storage",
+                          "https://docs.aws.amazon.com/AmazonS3/latest/userguide/access-control-block-public-access.html"),
+                       _r("Microsoft – Prevent anonymous read access to blob data",
+                          "https://learn.microsoft.com/en-us/azure/storage/blobs/anonymous-read-access-prevent")],
+    },
+    "related_domains": {
+        "recommendation": "Kandidaten mit dem Domain-Inventar abgleichen. Bestätigte Domains als eigene Scans "
+                          "anlegen und ins Monitoring aufnehmen; nicht mehr benötigte Domains geordnet stilllegen.",
+        "references": [],
+    },
+    "org_netblocks": {
+        "recommendation": "Netzblöcke mit dem Netz- und Standortinventar abgleichen. Unbekannte Bereiche klären "
+                          "(Altverträge, Übernahmen, Provider-Zuweisungen) und in das Exposure-Monitoring aufnehmen.",
+        "references": [_r("RIPE Database – Volltextsuche", "https://apps.db.ripe.net/db-web-ui/fulltextsearch")],
+    },
     "no_caa": {
         "recommendation": "CAA-Records setzen, die nur die tatsächlich genutzten Zertifizierungsstellen erlauben "
                           "(z. B. 0 issue \"letsencrypt.org\"), optional mit iodef-Kontakt.",

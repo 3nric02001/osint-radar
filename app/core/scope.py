@@ -17,7 +17,7 @@ def normalize(etype: str, value: str) -> str | None:
     v = (value or "").strip()
     if not v:
         return None
-    if etype in {"domain", "hostname"}:
+    if etype in {"domain", "hostname", "related_domain"}:
         v = v.lower().rstrip(".")
         while v.startswith("*."):
             v = v[2:]
@@ -46,6 +46,8 @@ def host_in_root(host: str, root: str) -> bool:
 
 
 def in_scope(etype: str, value: str, root: str, parent_in_scope: bool) -> bool:
+    if etype == "related_domain":
+        return False  # Kandidaten werden nicht automatisch gescannt (Zuordnung erst prüfen)
     if etype in {"domain", "hostname"}:
         return host_in_root(value, root)
     if etype in {"email", "email_candidate"}:

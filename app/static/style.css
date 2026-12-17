@@ -353,3 +353,6 @@ tr.history > td { background: var(--bg); }
 }
 .p-table td.val { white-space: nowrap; word-break: normal; }
 .p-table td:nth-child(3) { white-space: nowrap; }
+/* Discovery & Zuordnung: Kandidatenliste scrollt innerhalb der Karte */
+.disc-table { margin-top: 12px; max-height: 420px; overflow: auto; border: 1px solid var(--line); border-radius: var(--radius); }
+.disc-table td:nth-child(2), .disc-table td.row-actions .btn { white-space: nowrap; }
