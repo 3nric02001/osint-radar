@@ -81,7 +81,32 @@ def build_summary(store, scan_id: str) -> dict:
         "emails": {"total": len(emails), "leaked": len(leaked_emails)},
         "breaches": breaches,
         "darkweb": darkweb,
+        "discovery": build_discovery(ents),
         "top_findings": sorted(findings, key=lambda f: -SEVERITY_RANK.get(f["severity"], 0))[:15],
+    }
+
+
+def build_discovery(ents: list[dict]) -> dict:
+    """Discovery & Zuordnung: zugehörige Domains, Firmenverbund, Cloud-Anbieter, eigene Netze."""
+    related = [e for e in ents if e["type"] == "related_domain"
+               and e["data"].get("status") in ("wahrscheinlich zugehörig", "möglich")]
+    related.sort(key=lambda e: (-e["data"].get("confidence", 0), e["value"]))
+    cloud = Counter((e["data"].get("cloud") or {}).get("provider") for e in ents
+                    if e["type"] == "ip" and e["in_scope"] and e["data"].get("cloud"))
+    return {
+        "related_domains": [{"domain": e["value"], "confidence": e["data"].get("confidence", 0),
+                             "status": e["data"]["status"],
+                             "reasons": sorted({s.get("reason", "").split(":")[0]
+                                                for s in e["data"].get("signals", [])})[:5]}
+                            for e in related[:60]],
+        "related_candidates": sum(1 for e in ents if e["type"] == "related_domain"),
+        "related_orgs": [{"name": e["value"], "relation": e["data"].get("relation"),
+                          "country": e["data"].get("country"), "source": e["data"].get("source")}
+                         for e in ents if e["type"] == "related_org"][:80],
+        "cloud": cloud.most_common(),
+        "org_netblocks": sum(1 for e in ents if e["type"] in ("netblock", "asn") and e["data"].get("owner_match")),
+        "public_buckets": sum(1 for e in ents if e["type"] == "cloud_bucket"
+                              and e["data"].get("status") == "öffentlich lesbar"),
     }
 
 

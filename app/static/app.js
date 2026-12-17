@@ -18,6 +18,7 @@ const TYPE_COLORS = {
   vulnerability: "#d23f57", certificate: "#6fae8f", technology: "#a8926a", url: "#7b9cc0", email: "#c27a9e",
   email_candidate: "#8f6a80", person: "#d0805a", organization: "#d8dde3", social_account: "#a9ad62",
   breach: "#b8364c", repository: "#8a97a6", document: "#86a37a", darkweb_mention: "#9a6fc0",
+  related_domain: "#6d8fb3", related_org: "#b9c0c8", tracking_id: "#a08a5c", cloud_bucket: "#c98a5a",
 };
 
 const state = { meta: null, modules: [], scanId: null, scan: null, logSeq: 0, timer: null, cy: null,
@@ -96,6 +97,7 @@ const CAT_DESC = {
   "Darkweb": "Infostealer-Logs, Ransomware-Leak-Sites und Onion-Suchindizes",
   "Organisation & Personen": "Impressum, Mitarbeitende (Rollen), Social Media, Adressen im Web",
   "Threat Intel": "Bekannte Bedrohungsdaten zu Ihren Assets",
+  "Zuordnung": "Weitere Domains, Firmenverbund, eigene Netze und Microsoft-Tenant – was gehört noch zur Organisation?",
 };
 function moduleGroups() {
   const groups = {};
@@ -287,8 +289,38 @@ function renderOverview(s) {
     (l) => s.risky_ports.includes(Number(l.split(" ")[1])) ? "var(--high)" : "var(--low)");
   const techs = [...new Set([...(s.saas || []), ...s.technologies])];
   $("#techs").innerHTML = techs.length ? techs.map((t) => `<span class="tag">${esc(t)}</span>`).join("") : '<div class="empty">Keine Daten</div>';
+  renderDiscovery(s.discovery);
   renderDarkweb(s.darkweb);
   $("#top-findings").innerHTML = s.top_findings.length ? s.top_findings.map(findingHtml).join("") : '<div class="empty">Noch keine Findings</div>';
+}
+function renderDiscovery(d) {
+  const el = $("#discovery");
+  if (!el) return;
+  if (!d) { el.innerHTML = '<div class="empty">Keine Daten</div>'; return; }
+  const rows = d.related_domains.map((r) => `<tr><td class="val">${esc(r.domain)}</td>
+    <td><span class="${r.status === "möglich" ? "warn" : "ok"}">${esc(r.confidence)} %</span> <span class="muted">${esc(r.status)}</span></td>
+    <td class="det">${esc(r.reasons.join(" · "))}</td>
+    <td class="row-actions"><button class="btn sm" data-scan-domain="${esc(r.domain)}">Scan anlegen</button></td></tr>`).join("");
+  const orgs = d.related_orgs.slice(0, 12).map((o) => `${esc(o.name)} <span class="muted">(${esc(o.relation || "")}${o.country ? ", " + esc(o.country) : ""})</span>`).join("<br>");
+  el.innerHTML = `<div class="kv">
+    <span class="k">Zugehörige Domains</span><span class="v">${d.related_domains.length} bewertet <span class="muted">von ${esc(d.related_candidates)} Kandidaten</span></span>
+    <span class="k">Firmenverbund</span><span class="v">${orgs || "–"}${d.related_orgs.length > 12 ? `<br><span class="muted">… ${d.related_orgs.length - 12} weitere unter Assets</span>` : ""}</span>
+    <span class="k">Cloud/CDN (IPs)</span><span class="v">${esc(d.cloud.map(([p, n]) => `${p} ${n}`).join(" · ") || "–")}</span>
+    <span class="k">Eigene Netzblöcke/AS</span><span class="v">${esc(d.org_netblocks)}</span>
+    <span class="k">Öffentliche Cloud-Speicher</span><span class="v"><span class="${d.public_buckets ? "bad" : "ok"}">${esc(d.public_buckets)}</span></span>
+    </div>
+    ${rows ? `<div class="disc-table"><table class="table"><thead><tr><th>Domain</th><th>Konfidenz</th><th>Gründe</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
+    <div class="muted" style="margin-top:6px">Kandidaten werden nicht automatisch gescannt. Erst mit dem Domain-Inventar abgleichen.</div>` : ""}`;
+  $$("#discovery [data-scan-domain]").forEach((b) => (b.onclick = () => {
+    const org = state.scan?.org || "";
+    const src = state.scan?.target || "";
+    showNew();
+    const form = $("#scan-form");
+    form.elements.target.value = b.dataset.scanDomain;
+    form.elements.org.value = org;
+    form.elements.purpose.value = `Zugehörige Domain aus Scan ${src} prüfen`;
+    form.elements.purpose.focus();
+  }));
 }
 function renderDarkweb(d) {
   const el = $("#darkweb");
@@ -533,6 +565,12 @@ function summarize(e) {
   if (d.infostealer) p.push(`Infostealer: ${d.infostealer.hits || d.infostealer.employees || 0} Treffer`);
   if (d.leak_fields?.length) p.push(`Leak-Daten: ${d.leak_fields.slice(0, 6).join(", ")}`);
   if (d.date) p.push(d.date);
+  if (e.type === "related_domain") p.push(`${d.confidence ?? "?"} % · ${d.status || "Kandidat"}`, ...(d.signals || []).slice(0, 3).map((x) => x.reason));
+  if (d.relation) p.push(`${d.relation}${d.country ? ", " + d.country : ""}${d.source ? " · " + d.source : ""}`);
+  if (d.cloud) p.push(`${d.cloud.provider}${d.cloud.region ? " " + d.cloud.region : ""}${d.cloud.service ? " · " + d.cloud.service : ""}`);
+  if (e.type === "cloud_bucket") p.push(`${d.status} · ${d.attribution}`);
+  if (d.owner_match) p.push(`registriert: ${d.netname || ""}`);
+  if (d.m365) p.push(`M365-Tenant ${d.m365.tenant_id}${d.m365.brand ? " · " + d.m365.brand : ""}`);
   return p.join(" · ");
 }
 function renderAssets() {

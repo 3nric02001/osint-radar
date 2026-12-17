@@ -39,6 +39,8 @@ class Settings:
     github_token: str = os.getenv("GITHUB_TOKEN", "")
     urlscan_api_key: str = os.getenv("URLSCAN_API_KEY", "")
     otx_api_key: str = os.getenv("OTX_API_KEY", "")
+    virustotal_api_key: str = os.getenv("VIRUSTOTAL_API_KEY", "")
+    securitytrails_api_key: str = os.getenv("SECURITYTRAILS_API_KEY", "")
     intelx_api_key: str = os.getenv("INTELX_API_KEY", "")
     intelx_api_url: str = os.getenv("INTELX_API_URL", "https://free.intelx.io")
     # Kostenpflichtig – nur falls vorhanden
@@ -88,6 +90,10 @@ class Settings:
     # Bei AUTH_MODE=none gibt es keinen angemeldeten Benutzer → Personen-Check standardmäßig gesperrt
     person_check_allow_no_auth: bool = _bool("PERSON_CHECK_ALLOW_NO_AUTH", False)
     audit_retention_days: int = int(os.getenv("AUDIT_RETENTION_DAYS", "365"))
+
+    # Discovery: Obergrenzen, damit freie APIs und fremde Infrastruktur geschont werden
+    netblock_sweep_max: int = int(os.getenv("NETBLOCK_SWEEP_MAX", "1024"))   # IPs je Scan (Modul netblock_sweep)
+    related_verify_max: int = int(os.getenv("RELATED_VERIFY_MAX", "80"))     # geprüfte Domain-Kandidaten je Scan
 
     # Engine
     max_entities: int = int(os.getenv("MAX_ENTITIES", "5000"))

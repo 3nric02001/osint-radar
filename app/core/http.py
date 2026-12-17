@@ -23,6 +23,14 @@ HOST_INTERVAL = {
     "haveibeenpwned.com": 2.0,
     "api.xposedornot.com": 2.0,
     "api.search.brave.com": 1.1,
+    "api.mnemonic.no": 1.0,
+    "freeapi.robtex.com": 2.0,
+    "www.virustotal.com": 15.5,      # Free-Key: 4 Anfragen/Minute
+    "api.securitytrails.com": 2.0,
+    "api.gleif.org": 0.5,
+    "query.wikidata.org": 3.0,
+    "apps.db.ripe.net": 1.0,
+    "login.microsoftonline.com": 0.5,
 }
 DEFAULT_INTERVAL = 0.2
 
