@@ -62,9 +62,39 @@ class Http:
                 return r
             except (httpx.TimeoutException, httpx.TransportError) as e:
                 last_exc = e
+                if isinstance(e, (httpx.ConnectError, httpx.ConnectTimeout)):
+                    await self._drop_broken_tunnels(url)
                 if attempt < retries:
                     await self._sleep(2 * (attempt + 1))
         raise last_exc or RuntimeError(f"Request fehlgeschlagen: {url}")
+
+    async def _drop_broken_tunnels(self, url: str) -> int:
+        """Räumt Proxy-Tunnel auf, die httpcore nach einem gescheiterten TLS-Handshake im Pool stehen lässt.
+
+        Hinter einem HTTPS_PROXY baut httpcore erst den CONNECT-Tunnel auf und danach TLS. Scheitert TLS
+        (Zertifikatsfehler, Timeout), bleibt die Verbindung als „ACTIVE“ im Pool und wird nie wieder frei
+        (httpcore 1.0.9). Bei vielen Zielhosts mit kaputtem Zertifikat ist der Pool dann voll und jede
+        weitere Anfrage endet in PoolTimeout. Wir schließen deshalb nach einem Verbindungsfehler alle
+        nicht verbundenen Tunnel zum selben Ziel; der Pool entfernt geschlossene Verbindungen selbst.
+        """
+        parsed = urlparse(url)
+        host = (parsed.hostname or "").encode("ascii", "ignore")
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        closed = 0
+        for transport in list(getattr(self.client, "_mounts", {}).values()):
+            pool = getattr(transport, "_pool", None)
+            for conn in list(getattr(pool, "_connections", []) or []):
+                if type(conn).__name__ != "AsyncTunnelHTTPConnection" or getattr(conn, "_connected", True):
+                    continue
+                origin = getattr(conn, "_remote_origin", None)
+                if origin is None or origin.host != host or origin.port != port:
+                    continue
+                try:
+                    await conn.aclose()
+                    closed += 1
+                except Exception:
+                    pass
+        return closed
 
     async def get(self, url: str, **kw) -> httpx.Response:
         return await self.request("GET", url, **kw)
